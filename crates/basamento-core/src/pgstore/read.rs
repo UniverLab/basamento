@@ -15,7 +15,7 @@ use super::sql::HNSW;
 use super::store::{db_error, PgStore};
 use super::write::{table, vector_text};
 use crate::chunk::Passage;
-use crate::contract::{Counts, Entry, FileRecord, Found, WordRule, MODEL_KEY};
+use crate::contract::{Counts, Entry, FileRecord, Found, MODEL_KEY};
 use crate::error::{Error, Result};
 use crate::filter::Filter;
 
@@ -25,24 +25,16 @@ pub fn ef_search(limit: usize) -> usize {
     limit.max(100)
 }
 
-/// The query of each word rule. `plainto_tsquery` never reads its text as query syntax; the
-/// any-word form only swaps its `&` for `|`, so every word is an alternative.
-fn word_query(rule: WordRule) -> &'static str {
-    match rule {
-        WordRule::EveryWord => "plainto_tsquery('simple', public.unaccent($2))",
-        WordRule::AnyWord => {
-            "replace(plainto_tsquery('simple', public.unaccent($2))::text, ' & ', ' | ')::tsquery"
-        }
-    }
-}
+/// The query of the words: `plainto_tsquery` never reads its text as query syntax, and its `&`
+/// is swapped for `|`, so a passage holding at least one word matches.
+const WORD_QUERY: &str =
+    "replace(plainto_tsquery('simple', public.unaccent($2))::text, ' & ', ' | ')::tsquery";
 
-/// Passages whose words match `text` under `rule`, best first. `EveryWord` needs all the words
-/// to match, accents aside; `AnyWord` needs at least one.
+/// Passages holding at least one word of `text`, best first, accents aside.
 pub fn search_words(
     client: &mut Client,
     store: &PgStore,
     text: &str,
-    rule: WordRule,
     filter: &Filter,
     limit: usize,
 ) -> Result<Vec<i64>> {
@@ -50,11 +42,10 @@ pub fn search_words(
         return Ok(Vec::new());
     }
     let mut clause = clause_for(client, store, filter, 3)?;
-    let query = word_query(rule);
     let sql = format!(
         "SELECT p.id FROM {passages} p
-         WHERE p.collection = $1 AND p.tsv @@ {query}{cond}
-         ORDER BY ts_rank(p.tsv, {query}) DESC, p.id
+         WHERE p.collection = $1 AND p.tsv @@ {WORD_QUERY}{cond}
+         ORDER BY ts_rank(p.tsv, {WORD_QUERY}) DESC, p.id
          LIMIT ${n}",
         passages = table(store.schema(), "passages"),
         cond = clause.and_sql(),

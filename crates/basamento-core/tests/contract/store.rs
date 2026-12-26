@@ -1,7 +1,7 @@
 //! The `Store` contract suite.
 
 use basamento_core::chunk::Passage;
-use basamento_core::contract::{Counts, Store, WordRule};
+use basamento_core::contract::{Counts, Store};
 use basamento_core::embed::DIMENSIONS;
 use basamento_core::filter::{self, Filter, Value};
 use basamento_core::frontmatter::Field;
@@ -122,9 +122,7 @@ pub fn check_filters(store: &mut dyn Store) {
     ];
     for (where_text, expected) in cases {
         let filter: Filter = filter::parse(where_text).expect("the condition parses");
-        let words = store
-            .search_words("omega", WordRule::EveryWord, &filter, 10)
-            .unwrap();
+        let words = store.search_words("omega", &filter, 10).unwrap();
         let meaning = store.search_vector(&unit(0), &filter, 10).unwrap();
         for ids in [words, meaning] {
             let mut files: Vec<String> = store
@@ -147,11 +145,11 @@ pub fn check_store(store: &mut dyn Store) {
     assert!(store.files().unwrap().is_empty());
     assert_eq!(store.meta_get("missing").unwrap(), None);
     assert!(store
-        .search_words("alpha", WordRule::EveryWord, &Filter::default(), 10)
+        .search_words("alpha", &Filter::default(), 10)
         .unwrap()
         .is_empty());
     assert!(store
-        .search_words("   ", WordRule::EveryWord, &Filter::default(), 10)
+        .search_words("   ", &Filter::default(), 10)
         .unwrap()
         .is_empty());
 
@@ -172,30 +170,11 @@ pub fn check_store(store: &mut dyn Store) {
         .collect();
     assert_eq!(paths, ["a.md", "b.md"]);
 
-    let words = store
-        .search_words("alpha", WordRule::EveryWord, &Filter::default(), 10)
-        .unwrap();
+    let words = store.search_words("alpha", &Filter::default(), 10).unwrap();
     assert_eq!(words.len(), 1, "one passage has the word alpha");
     assert_eq!(store.passages(&words).unwrap()[0].entry.file, "a.md");
 
-    // Any-word search finds a passage that holds only one of the words; every-word search
-    // needs all of them, so it finds none. `zeta` is in no passage.
-    let any = store
-        .search_words("alpha zeta", WordRule::AnyWord, &Filter::default(), 10)
-        .unwrap();
-    assert_eq!(any.len(), 1, "a.md holds alpha, one of the two words");
-    assert_eq!(store.passages(&any).unwrap()[0].entry.file, "a.md");
-    let every = store
-        .search_words("alpha zeta", WordRule::EveryWord, &Filter::default(), 10)
-        .unwrap();
-    assert!(every.is_empty(), "no passage holds both words");
-    // Text that looks like query syntax is searched as words under both rules.
-    for rule in [WordRule::AnyWord, WordRule::EveryWord] {
-        let syntax = "alpha\" AND NEAR(*) -gamma (";
-        assert!(store
-            .search_words(syntax, rule, &Filter::default(), 10)
-            .is_ok());
-    }
+    check_any_word(store);
 
     let nearest = store
         .search_vector(&unit(1), &Filter::default(), 1)
@@ -224,7 +203,7 @@ pub fn check_store(store: &mut dyn Store) {
         })
         .unwrap();
     assert!(store
-        .search_words("alpha", WordRule::EveryWord, &Filter::default(), 10)
+        .search_words("alpha", &Filter::default(), 10)
         .unwrap()
         .is_empty());
     assert_eq!(store.counts().unwrap().passages, 1);
@@ -251,7 +230,55 @@ pub fn check_store(store: &mut dyn Store) {
     assert_eq!(store.empty_files().unwrap(), ["empty.md"]);
     assert_eq!(store.counts().unwrap().files, 3);
 
+    check_sentence_words(store);
     check_filters(store);
+}
+
+/// Words mode finds a passage holding one of the words; it never needs every word.
+fn check_any_word(store: &mut dyn Store) {
+    // A passage holding one of the words is found; `zeta` is in no passage.
+    let any = store
+        .search_words("alpha zeta", &Filter::default(), 10)
+        .unwrap();
+    assert_eq!(any.len(), 1, "a.md holds alpha, one of the two words");
+    assert_eq!(store.passages(&any).unwrap()[0].entry.file, "a.md");
+    // Text that looks like query syntax is searched as words.
+    let syntax = "alpha\" AND NEAR(*) -gamma (";
+    assert!(store.search_words(syntax, &Filter::default(), 10).is_ok());
+}
+
+/// A sentence-like question that no passage holds in full ranks the passage sharing most of its
+/// words first.
+fn check_sentence_words(store: &mut dyn Store) {
+    // A sentence-like question that no passage holds in full: each passage holds some of its
+    // words, and the one holding three of them comes first.
+    fill(
+        store,
+        "x1.md",
+        "gearbox oil level checked weekly and logged in the book",
+        2,
+    );
+    fill(
+        store,
+        "x2.md",
+        "torque wrench kept in the cabinet near the workshop door",
+        3,
+    );
+    fill(
+        store,
+        "x3.md",
+        "test bench repaired in spring and moved to the back room",
+        4,
+    );
+    let sentence = store
+        .search_words(
+            "gearbox oil level before torque test",
+            &Filter::default(),
+            10,
+        )
+        .unwrap();
+    assert_eq!(sentence.len(), 3, "each passage holds some of the words");
+    assert_eq!(store.passages(&sentence).unwrap()[0].entry.file, "x1.md");
 }
 
 /// A file record for `path` with no content; `skipped` gives the reason it was skipped.

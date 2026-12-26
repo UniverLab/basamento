@@ -145,7 +145,7 @@ Before it answers, `query` looks for files that changed since the last `sync`. I
 `--mode` chooses the search:
 
 - `hybrid` (the default, or the `mode` of `[retrieve]`) combines the two searches below, so it finds both exact words and passages that mean the same thing, even in another language. Its word side finds passages that hold at least one of the words, most relevant first, so a question written as a sentence finds passages that share some of its words.
-- `words` returns passages that contain every word, so a passage with only some of them is left out. Case and accents are ignored, so `calibracion` finds `calibración`. It never loads the model, so it works offline without a download.
+- `words` returns passages that hold at least one of the words, most relevant first, as the word side of hybrid does. Case and accents are ignored, so `calibracion` finds `calibración`. It never loads the model, so it works offline without a download.
 - `meaning` returns the passages closest in meaning to the query.
 
 Each result shows its file (relative to the collection), its heading path, its lines (or its pages, for a PDF) and the text. With `[chunk] parent = true` a result is a parent. `--limit N` sets how many results are printed (at least 1), and it counts parents in that case. Without it, the count is `top_k` of `[retrieve]` in `basamento.toml`, which is 5 when the file does not set it.

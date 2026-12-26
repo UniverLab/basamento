@@ -12,7 +12,7 @@ use std::fs;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use basamento_core::collections;
-use basamento_core::contract::{Store, WordRule};
+use basamento_core::contract::Store;
 use basamento_core::embed::fake::FakeEmbedder;
 use basamento_core::embed::{Embedder, DIMENSIONS};
 use basamento_core::error::Error;
@@ -106,10 +106,7 @@ fn collections_in_one_schema_do_not_mix() {
     assert_eq!(team.counts().unwrap().passages, 1);
     assert_eq!(home.counts().unwrap().passages, 1);
     let none = Filter::default();
-    assert!(home
-        .search_words("alpha", WordRule::EveryWord, &none, 10)
-        .unwrap()
-        .is_empty());
+    assert!(home.search_words("alpha", &none, 10).unwrap().is_empty());
 }
 
 #[test]

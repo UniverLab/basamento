@@ -149,7 +149,7 @@ enum Command {
         /// The PDF to read
         path: PathBuf,
     },
-    /// Print the passages that contain these words
+    /// Print the passages that hold any of these words, most relevant first
     Query {
         /// Words to look for. Case and accents are ignored.
         #[arg(required = true)]

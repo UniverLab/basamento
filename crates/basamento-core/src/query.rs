@@ -292,7 +292,7 @@ mod tests {
     fn words_are_quoted_and_quotes_doubled() {
         assert_eq!(
             match_expression("  calibracion  say\"hi "),
-            Some("\"calibracion\" \"say\"\"hi\"".to_owned())
+            Some("\"calibracion\" OR \"say\"\"hi\"".to_owned())
         );
         assert_eq!(match_expression(" \t "), None);
     }

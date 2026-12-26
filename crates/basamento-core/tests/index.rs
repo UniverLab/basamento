@@ -12,7 +12,7 @@
 use std::fs;
 
 use basamento_core::chunk::Passage;
-use basamento_core::contract::{Store as _, WordRule};
+use basamento_core::contract::Store as _;
 use basamento_core::embed::DIMENSIONS;
 use basamento_core::filter::Filter;
 use basamento_core::index::{index_path, sha256_hex, Commit, Entry, FileRecord, Index};
@@ -311,7 +311,7 @@ fn parents_link_their_passages_and_passages_without_one_have_none() {
         .expect("commit");
 
     let ids = index
-        .search_words("part", WordRule::EveryWord, &Filter::default(), 10)
+        .search_words("part", &Filter::default(), 10)
         .expect("search");
     let parents = index.parent_ids(&ids).expect("parent ids");
     assert_eq!(parents.len(), 2);
@@ -328,7 +328,7 @@ fn parents_link_their_passages_and_passages_without_one_have_none() {
         (1, 5)
     );
     let lone_id = index
-        .search_words("alone", WordRule::EveryWord, &Filter::default(), 10)
+        .search_words("alone", &Filter::default(), 10)
         .expect("search")[0];
     assert_eq!(
         index.parent_ids(&[lone_id]).expect("parent ids"),

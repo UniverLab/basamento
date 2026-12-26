@@ -7,11 +7,11 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use serde_json::{json, Value as Json};
 
 use super::http::Verb;
-use super::ids::{has_all_terms, id_of, sparse_of, tokens};
+use super::ids::{id_of, sparse_of};
 use super::matcher;
 use super::payload::{found_of, record_of};
 use super::QdrantStore;
-use crate::contract::{FieldSummary, FileRecord, Found, WordRule};
+use crate::contract::{FieldSummary, FileRecord, Found};
 use crate::error::Result;
 use crate::filter::Filter;
 
@@ -48,31 +48,17 @@ fn points_of(answer: &Json) -> Vec<Point> {
         .unwrap_or_default()
 }
 
-/// The hits of a word search that share a word with the query and, when `must` is set, hold
-/// every one of its words. A real server also returns, with score zero, points that meet the
-/// filter and share none.
-fn matching(hits: &Json, must: &[String]) -> Json {
+/// The hits of a word search that share a word with the query. A real server also returns,
+/// with score zero, points that meet the filter and share none.
+fn matching(hits: &Json) -> Json {
     let shares_a_word = |hit: &&Json| {
-        let shares = hit
-            .get("score")
+        hit.get("score")
             .and_then(Json::as_f64)
-            .is_none_or(|score| score > 0.0);
-        shares && holds_terms(hit.get("payload").unwrap_or(&Json::Null), must)
+            .is_none_or(|score| score > 0.0)
     };
     hits.as_array()
         .map(|items| items.iter().filter(shares_a_word).cloned().collect())
         .unwrap_or(Json::Null)
-}
-
-/// Whether the text a passage is searched by, its context and text, holds every term of
-/// `must`. Empty `must` holds for every payload.
-fn holds_terms(payload: &Json, must: &[String]) -> bool {
-    if must.is_empty() {
-        return true;
-    }
-    let field = |key: &str| payload.get(key).and_then(Json::as_str).unwrap_or_default();
-    let embedded = format!("{}\n{}", field("context"), field("text"));
-    has_all_terms(&embedded, must)
 }
 
 /// A condition that the payload key equals one value.
@@ -302,15 +288,14 @@ impl QdrantStore {
     }
 
     /// Runs one search: the points of `using` nearest to `query`, filtered on the server by
-    /// kind, then checked for the current generation, the words in `must` and the conditions of
-    /// the filter.
+    /// kind, then checked for the current generation, the words sharing a term and the
+    /// conditions of the filter.
     pub(super) fn search_points(
         &self,
         using: &str,
         query: &Json,
         filter: &Filter,
         limit: usize,
-        must: &[String],
     ) -> Result<Vec<i64>> {
         if limit == 0 {
             return Ok(Vec::new());
@@ -331,7 +316,7 @@ impl QdrantStore {
             let found = answer.pointer("/result/points").unwrap_or(&Json::Null);
             let fetched = found.as_array().map_or(0, Vec::len);
             let points = if using == "words" {
-                points_of(&matching(found, must))
+                points_of(&matching(found))
             } else {
                 points_of(found)
             };
@@ -343,13 +328,10 @@ impl QdrantStore {
         }
     }
 
-    /// Ids of the passages whose words match `text` under `rule`, best first. `EveryWord` keeps
-    /// only the passages that hold every word; `AnyWord` keeps those with one, as the sparse
-    /// query already ranks them.
+    /// Ids of the passages holding at least one word of `text`, best first, by the sparse query.
     pub(super) fn search_words_ids(
         &self,
         text: &str,
-        rule: WordRule,
         filter: &Filter,
         limit: usize,
     ) -> Result<Vec<i64>> {
@@ -357,12 +339,8 @@ impl QdrantStore {
         if indices.is_empty() {
             return Ok(Vec::new());
         }
-        let must = match rule {
-            WordRule::EveryWord => tokens(text),
-            WordRule::AnyWord => Vec::new(),
-        };
         let query = json!({"indices": indices, "values": values});
-        self.search_points("words", &query, filter, limit, &must)
+        self.search_points("words", &query, filter, limit)
     }
 
     /// Ids of the passages nearest to `vector`, nearest first.
@@ -372,7 +350,7 @@ impl QdrantStore {
         filter: &Filter,
         limit: usize,
     ) -> Result<Vec<i64>> {
-        self.search_points("dense", &json!(vector), filter, limit, &[])
+        self.search_points("dense", &json!(vector), filter, limit)
     }
 }
 
