@@ -211,6 +211,8 @@ fn start_watchers(env: Option<&str>) {
     });
 }
 
-fn print_to_stderr(line: String) {
-    eprintln!("{line}");
+/// Standard error never fails, so neither does a watcher line.
+fn print_to_stderr(line: String) -> std::io::Result<()> {
+    crate::output::err_line(line);
+    Ok(())
 }

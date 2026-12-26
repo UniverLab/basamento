@@ -9,10 +9,11 @@ pub mod retry;
 pub mod run;
 
 use std::collections::BTreeMap;
+use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 use std::time::Duration;
 
@@ -80,7 +81,18 @@ pub fn registered_targets(registry: &Registry) -> Vec<(String, PathBuf)> {
 /// Watches the named collections (every registered one when `names` is empty) until the
 /// process ends. The registry is read again every few seconds: a collection added to it is
 /// watched, one removed from it or left out is stopped, and a changed folder is followed.
-pub fn run_fleet(names: &[String], env: Option<&str>, print: fn(String)) {
+///
+/// `print` returns the error of a failed write. The first one ends the fleet: every watcher
+/// is stopped and the error is returned, so a closed output does not go on unseen.
+///
+/// # Errors
+/// Returns the first error `print` returned.
+pub fn run_fleet(
+    names: &[String],
+    env: Option<&str>,
+    print: fn(String) -> io::Result<()>,
+) -> io::Result<()> {
+    let failed: Failure = Arc::new(Mutex::new(None));
     let mut running: BTreeMap<String, Running> = BTreeMap::new();
     loop {
         if let Some(wanted) = wanted(names) {
@@ -94,10 +106,35 @@ pub fn run_fleet(names: &[String], env: Option<&str>, print: fn(String)) {
             for (name, root) in wanted {
                 running
                     .entry(name.clone())
-                    .or_insert_with(|| Running::start(name, root, env, print));
+                    .or_insert_with(|| Running::start(name, root, env, print, &failed));
             }
         }
         thread::sleep(RECONCILE);
+        if let Some(err) = take_failure(&failed) {
+            for job in running.values() {
+                job.stop.store(true, Ordering::SeqCst);
+            }
+            return Err(err);
+        }
+    }
+}
+
+/// The first write error of any watcher of the fleet, kept until the fleet returns it.
+type Failure = Arc<Mutex<Option<io::Error>>>;
+
+/// Takes the first write error, if a watcher has had one.
+fn take_failure(failed: &Failure) -> Option<io::Error> {
+    failed.lock().unwrap_or_else(PoisonError::into_inner).take()
+}
+
+/// Passes one line to `print`. A failed write is kept for the fleet and stops this watcher.
+fn emit(print: fn(String) -> io::Result<()>, line: String, failed: &Failure, stop: &AtomicBool) {
+    if let Err(err) = print(line) {
+        failed
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get_or_insert(err);
+        stop.store(true, Ordering::SeqCst);
     }
 }
 
@@ -124,49 +161,87 @@ struct Running {
 }
 
 impl Running {
-    fn start(name: String, root: PathBuf, env: Option<&str>, print: fn(String)) -> Self {
+    fn start(
+        name: String,
+        root: PathBuf,
+        env: Option<&str>,
+        print: fn(String) -> io::Result<()>,
+        failed: &Failure,
+    ) -> Self {
         let stop = Arc::new(AtomicBool::new(false));
         let job = Self {
             root: root.clone(),
             stop: Arc::clone(&stop),
         };
         let env = env.map(str::to_owned);
+        let failed = Arc::clone(failed);
         // The thread ends with its collection or the process; its handle is not kept.
-        thread::spawn(move || watch_forever(&name, &root, env.as_deref(), &stop, print));
+        thread::spawn(move || {
+            let watcher = FleetWatch {
+                name: &name,
+                env: env.as_deref(),
+                stop: &stop,
+                print,
+                failed: &failed,
+            };
+            watcher.forever(&root);
+        });
         job
     }
 }
 
-/// Keeps one collection watched until it is stopped. A collection another watcher covers is
-/// retried each minute; a failure is retried with the waits of [`Backoff`]; a collection that
-/// is left out has its settings read again every few seconds.
-fn watch_forever(name: &str, root: &Path, env: Option<&str>, stop: &AtomicBool, print: fn(String)) {
-    let mut backoff = Backoff::default();
-    let mut last_excluded: Option<String> = None;
-    while !stop.load(Ordering::SeqCst) {
-        let result = watch_collection(root, env, name, stop, production_loader, &mut |line| {
-            print(line)
-        });
-        let wait = match result {
-            Ok(Ended::Busy) => BUSY_RETRY,
-            Ok(Ended::Excluded(message)) => {
-                if last_excluded.as_deref() != Some(message.as_str()) {
-                    print(format!("{name}: {message}"));
-                    last_excluded = Some(message);
+/// What one watcher thread of the fleet needs to keep its collection watched.
+struct FleetWatch<'a> {
+    name: &'a str,
+    env: Option<&'a str>,
+    stop: &'a AtomicBool,
+    print: fn(String) -> io::Result<()>,
+    failed: &'a Failure,
+}
+
+impl FleetWatch<'_> {
+    /// Emits one line of this collection through the fleet's printer.
+    fn emit(&self, line: String) {
+        emit(self.print, line, self.failed, self.stop);
+    }
+
+    /// Keeps the collection at `root` watched until it is stopped. A collection another watcher
+    /// covers is retried each minute; a failure is retried with the waits of [`Backoff`]; a
+    /// collection that is left out has its settings read again every few seconds.
+    fn forever(&self, root: &Path) {
+        let mut backoff = Backoff::default();
+        let mut last_excluded: Option<String> = None;
+        while !self.stop.load(Ordering::SeqCst) {
+            let result = watch_collection(
+                root,
+                self.env,
+                self.name,
+                self.stop,
+                production_loader,
+                &mut |line| self.emit(line),
+            );
+            let wait = match result {
+                Ok(Ended::Busy) => BUSY_RETRY,
+                Ok(Ended::Excluded(message)) => {
+                    if last_excluded.as_deref() != Some(message.as_str()) {
+                        self.emit(format!("{}: {message}", self.name));
+                        last_excluded = Some(message);
+                    }
+                    EXCLUDED_CHECK
                 }
-                EXCLUDED_CHECK
-            }
-            Ok(Ended::Stopped) => return,
-            Err(err) => {
-                let wait = backoff.failed();
-                print(format!(
-                    "{name}: cannot watch: {err}; trying again in {} min",
-                    wait.as_secs() / 60
-                ));
-                wait
-            }
-        };
-        sleep_unless_stopped(wait, stop);
+                Ok(Ended::Stopped) => return,
+                Err(err) => {
+                    let wait = backoff.failed();
+                    self.emit(format!(
+                        "{}: cannot watch: {err}; trying again in {} min",
+                        self.name,
+                        wait.as_secs() / 60
+                    ));
+                    wait
+                }
+            };
+            sleep_unless_stopped(wait, self.stop);
+        }
     }
 }
 
@@ -244,6 +319,39 @@ fn describe(err: &notify::Error) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn written(_line: String) -> io::Result<()> {
+        Ok(())
+    }
+
+    fn closed(_line: String) -> io::Result<()> {
+        Err(io::Error::from(io::ErrorKind::BrokenPipe))
+    }
+
+    fn full(_line: String) -> io::Result<()> {
+        Err(io::Error::other("disk full"))
+    }
+
+    #[test]
+    fn a_written_line_leaves_the_watcher_running() {
+        let failed: Failure = Arc::new(Mutex::new(None));
+        let stop = AtomicBool::new(false);
+        emit(written, "updated".to_owned(), &failed, &stop);
+        assert!(!stop.load(Ordering::SeqCst));
+        assert!(take_failure(&failed).is_none());
+    }
+
+    #[test]
+    fn a_closed_output_stops_the_watcher_and_keeps_the_first_error() {
+        let failed: Failure = Arc::new(Mutex::new(None));
+        let stop = AtomicBool::new(false);
+        emit(closed, "updated".to_owned(), &failed, &stop);
+        emit(full, "again".to_owned(), &failed, &stop);
+        assert!(stop.load(Ordering::SeqCst));
+        let err = take_failure(&failed).expect("the first error is kept");
+        assert_eq!(err.kind(), io::ErrorKind::BrokenPipe);
+        assert!(take_failure(&failed).is_none(), "taken once");
+    }
 
     #[test]
     fn a_local_source_is_watched_unless_disabled() {

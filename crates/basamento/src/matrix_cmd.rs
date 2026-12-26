@@ -2,6 +2,7 @@
 
 use std::path::PathBuf;
 
+use basamento::output::{out, out_line};
 use basamento::progress::ProgressPrinter;
 use basamento::prompt::ask;
 use basamento_core::eval::QA_FILE;
@@ -45,24 +46,28 @@ pub fn cmd_matrix(options: MatrixOptions, env: Option<&str>) -> Result<()> {
         max_combinations: options.max_combinations,
     };
     let mut progress = ProgressPrinter::default();
+    // The plan is shown while the matrix runs, where a closed pipe cannot end the command:
+    // the first write error is kept and returned once the run is over.
+    let mut shown = Ok(());
     let outcome = run_command(
         &request,
         &mut |event| progress.print(&event),
         &mut |plan| {
-            if !options.json {
-                print!("{}", describe(plan));
+            if !options.json && shown.is_ok() {
+                shown = out(describe(plan));
             }
         },
         &mut ask,
     )?;
+    shown?;
     let saved = if options.write {
         write_winner(&root, &outcome)?
     } else {
         None
     };
-    println!("{}", rendered(&outcome, options.json));
+    out_line(rendered(&outcome, options.json))?;
     if let (Some(label), false) = (saved, options.json) {
-        println!("saved to basamento.toml: {label}");
+        out_line(format_args!("saved to basamento.toml: {label}"))?;
     }
     Ok(())
 }

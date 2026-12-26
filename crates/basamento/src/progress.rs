@@ -2,6 +2,8 @@
 
 use basamento_core::Progress;
 
+use crate::output::err_line;
+
 /// Prints progress to stderr: each download once, and embedding every 5 per cent.
 #[derive(Default)]
 pub struct ProgressPrinter {
@@ -12,10 +14,10 @@ pub struct ProgressPrinter {
 impl ProgressPrinter {
     pub fn print(&mut self, event: &Progress) {
         match event {
-            Progress::Download { name, url, bytes } => eprintln!(
+            Progress::Download { name, url, bytes } => err_line(format_args!(
                 "Downloading {name} from {url} ({:.0} MB), once per user.",
                 *bytes as f64 / 1e6
-            ),
+            )),
             Progress::Embed {
                 done,
                 total,
@@ -27,9 +29,9 @@ impl ProgressPrinter {
                 }
                 self.last_step = Some(step);
                 let left = eta_secs.map_or(String::new(), |secs| format!(", about {secs} s left"));
-                eprintln!("Embedded {done} of {total} passages{left}.");
+                err_line(format_args!("Embedded {done} of {total} passages{left}."));
             }
-            Progress::Notice { text } => eprintln!("{text}"),
+            Progress::Notice { text } => err_line(text),
         }
     }
 }

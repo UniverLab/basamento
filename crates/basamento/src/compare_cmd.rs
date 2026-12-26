@@ -3,6 +3,7 @@
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
+use basamento::output::{out, out_line};
 use basamento::progress::ProgressPrinter;
 use basamento_core::compare as env_compare;
 use basamento_core::embed::load_for_collection;
@@ -71,9 +72,9 @@ pub fn cmd_compare(
     };
     let report = env_compare::compare(&root, &request, &mut a_models, &mut b_models)?;
     if json {
-        println!("{}", env_compare::to_json(&report));
+        out_line(env_compare::to_json(&report))?;
     } else {
-        print!("{}", env_compare::render(&report));
+        out(env_compare::render(&report))?;
     }
     env_compare::check_drop(&report)?;
     Ok(ExitCode::SUCCESS)

@@ -2,6 +2,7 @@
 //! terminal prompt. The engine itself is `basamento_core`.
 
 pub mod mcp;
+pub mod output;
 pub mod progress;
 pub mod prompt;
 

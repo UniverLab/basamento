@@ -10,6 +10,8 @@ Every error has a code. Under `--json` it is printed on stdout as `"error": {"co
 | `1` | Error. `status` exits with `1` only when the collection is `broken`; `eval --min-recall` and `eval --compare --max-drop` exit with `1` when their check fails |
 | `2` | Wrong usage: an unknown option or a missing argument |
 
+When the reader of standard output closes the pipe early, as `basamento query … | head` does, the command stops quietly and exits with `0`. Any other failure to write standard output is reported on standard error, and the command exits with `1`. A closed standard error is ignored: the message is dropped and the command keeps its own exit code.
+
 ## Error codes
 
 | Code | What it means | What to do |

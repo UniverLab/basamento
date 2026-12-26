@@ -14,32 +14,33 @@
 )]
 
 use std::cell::RefCell;
-use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::SystemTime;
 
 use basamento::mcp::config::{config_text, Client};
 use basamento::mcp::{serve_stdio, CachedLoader};
+use basamento::output::{err_line, is_stdout_error, out, out_line, stdout_exit};
 use basamento::progress::ProgressPrinter;
 use basamento::prompt::ask;
 use basamento_core::canopy;
-use basamento_core::chunk::Passage;
 use basamento_core::embed::{load_for_collection, FreshLoader};
 use basamento_core::eval;
 use basamento_core::import;
 use basamento_core::registry::{self, Registry};
 use basamento_core::rerank;
-use basamento_core::summary::{plural, sync_summary};
+use basamento_core::summary::sync_summary;
 use basamento_core::{
-    collection_root, collections, error_json, multi, problem_error_json, to_json, CollectionHit,
-    Error, Freshness, InitOutcome, Mode, Result,
+    collection_root, collections, error_json, multi, problem_error_json, to_json, Error,
+    InitOutcome, Mode, Result,
 };
 mod compare_cmd;
+mod listing;
 mod matrix_cmd;
 mod skill;
 mod watch_cmd;
 use clap::{Parser, Subcommand, ValueEnum};
+use listing::{print_collections, print_freshness, print_hits};
 
 #[derive(Parser)]
 #[command(
@@ -295,9 +296,11 @@ fn parse_limit(text: &str) -> std::result::Result<usize, String> {
 }
 
 fn main() -> ExitCode {
-    if let Err(err) = basamento::install_pdf_reader() {
+    if let Err(problem) = basamento::install_pdf_reader() {
         // Without a reader each PDF is reported as not read; the rest still works.
-        eprintln!("warning: cannot find the program that reads PDFs: {err}");
+        err_line(format_args!(
+            "warning: cannot find the program that reads PDFs: {problem}"
+        ));
     }
     let cli = Cli::parse();
     let json = matches!(
@@ -308,21 +311,29 @@ fn main() -> ExitCode {
     );
     match run(cli.command) {
         Ok(code) => code,
-        Err(err) => {
-            if json {
-                println!("{}", error_json(&err));
-            } else {
-                eprintln!("basamento: {err}");
-            }
-            ExitCode::from(1)
-        }
+        Err(failure) => report_failure(&failure, json),
     }
 }
 
+/// Reports the error that ended the command: on standard output as JSON under `--json`,
+/// otherwise on standard error. A failure to write standard output is not reported again.
+fn report_failure(failure: &Error, json: bool) -> ExitCode {
+    if is_stdout_error(failure) {
+        return stdout_exit(failure);
+    }
+    if json {
+        return match out_line(error_json(failure)) {
+            Ok(()) => ExitCode::from(1),
+            Err(write) => stdout_exit(&write),
+        };
+    }
+    err_line(format_args!("basamento: {failure}"));
+    ExitCode::from(1)
+}
+
 /// Prints the settings that paste into a client's configuration, for `mcp --config`.
-fn print_mcp_config(client: Client) -> ExitCode {
-    println!("{}", config_text(client));
-    ExitCode::SUCCESS
+fn print_mcp_config(client: Client) -> Result<ExitCode> {
+    out_line(config_text(client)).map(|()| ExitCode::SUCCESS)
 }
 
 fn run(command: Command) -> Result<ExitCode> {
@@ -416,7 +427,7 @@ fn run(command: Command) -> Result<ExitCode> {
         Command::Mcp {
             config: Some(client),
             ..
-        } => Ok(print_mcp_config(client)),
+        } => print_mcp_config(client),
         Command::Mcp {
             config: None,
             env,
@@ -424,7 +435,7 @@ fn run(command: Command) -> Result<ExitCode> {
         } => check_mcp_env(env.as_deref())
             .and_then(|()| serve_stdio(Box::new(CachedLoader::default()), env, !no_watch))
             .map(|()| ExitCode::SUCCESS),
-        Command::Skill => Ok(skill::print()),
+        Command::Skill => skill::print().map(|()| ExitCode::SUCCESS),
     }
 }
 
@@ -452,17 +463,17 @@ fn cmd_init(path: Option<PathBuf>, name: Option<&str>) -> Result<()> {
     } else {
         format!("It is registered as {name}.")
     };
-    match outcome {
-        InitOutcome::Created { root } => println!(
+    let text = match outcome {
+        InitOutcome::Created { root } => format!(
             "Created basamento.toml and .basamento/ in {}.\n{registration}\nNext: run `basamento sync` to index the Markdown, text and PDF files in this folder.",
             root.display()
         ),
-        InitOutcome::AlreadyExists { root } => println!(
+        InitOutcome::AlreadyExists { root } => format!(
             "basamento.toml already exists in {}, so nothing was changed.\n{registration}\nRun `basamento sync` to index its files.",
             root.display()
         ),
-    }
-    Ok(())
+    };
+    out_line(text)
 }
 
 fn cmd_sync(
@@ -477,15 +488,15 @@ fn cmd_sync(
     if dry_run {
         let preview = basamento_core::preview::preview(&root, env)?;
         if json {
-            println!("{}", basamento_core::preview::to_json(&preview));
+            out_line(basamento_core::preview::to_json(&preview))?;
         } else {
-            print!("{}", basamento_core::preview::describe(&preview));
+            out(basamento_core::preview::describe(&preview))?;
         }
         return Ok(());
     }
     let mut registry = load_registry()?;
     if let Some(name) = collections::ensure_registered(&root, &mut registry)? {
-        eprintln!("Registered {} as {name}.", root.display());
+        err_line(format_args!("Registered {} as {name}.", root.display()));
     }
     let mut progress = ProgressPrinter::default();
     let config = basamento_core::config::load_env(&root, env)?;
@@ -501,22 +512,20 @@ fn cmd_sync(
         },
     )?;
     if report.rebuilt {
-        println!("The index was made by an older version and could not be upgraded, so it was rebuilt from the folder.");
+        out_line("The index was made by an older version and could not be upgraded, so it was rebuilt from the folder.")?;
     }
-    println!("{}", sync_summary(&report));
-    Ok(())
+    out_line(sync_summary(&report))
 }
 
 fn cmd_cache(action: Option<CacheAction>) -> Result<()> {
     let root = collection_root(&cwd()?)?;
     match action {
-        None => print!("{}", basamento_core::cache_report::describe_sizes(&root)?),
+        None => out(basamento_core::cache_report::describe_sizes(&root)?),
         Some(CacheAction::Prune) => {
             let freed = basamento_core::cache_report::prune(&root)?;
-            println!("{}", basamento_core::cache_report::describe_prune(freed));
+            out_line(basamento_core::cache_report::describe_prune(freed))
         }
     }
-    Ok(())
 }
 
 fn cmd_import(yes: bool, dry_run: bool) -> Result<()> {
@@ -527,14 +536,13 @@ fn cmd_import(yes: bool, dry_run: bool) -> Result<()> {
     };
     let mut registry = load_registry()?;
     let Some(plan) = import::plan(&canopy_dir, &registry)? else {
-        println!("No Canopy configuration found, so there is nothing to import.");
-        println!("{}", import::NEXT_STEP);
-        return Ok(());
+        out_line("No Canopy configuration found, so there is nothing to import.")?;
+        return out_line(import::NEXT_STEP);
     };
-    print!("{}", import::describe(&plan));
+    out(import::describe(&plan))?;
     let estimate = import::estimate(&plan);
     if !dry_run && estimate.collections > 0 {
-        print!("{}", import::sync_notice(estimate));
+        out(import::sync_notice(estimate))?;
         if yes || confirm()? {
             let outcomes = import::apply(&plan, &mut registry, &mut |root| {
                 let mut printer = ProgressPrinter::default();
@@ -547,19 +555,17 @@ fn cmd_import(yes: bool, dry_run: bool) -> Result<()> {
                     &mut |event| printer.print(&event),
                 )
             });
-            print!("{}", import::describe_outcomes(&outcomes));
+            out(import::describe_outcomes(&outcomes))?;
         } else {
-            println!("Nothing was changed.");
+            out_line("Nothing was changed.")?;
         }
     }
-    println!("{}", import::NEXT_STEP);
-    Ok(())
+    out_line(import::NEXT_STEP)
 }
 
 /// Asks a question on the terminal. Only `y` or `yes` counts as a yes; end of input is no.
 fn confirm() -> Result<bool> {
-    print!("Continue? [y/N] ");
-    let _ = std::io::stdout().flush();
+    out("Continue? [y/N] ")?;
     let mut answer = String::new();
     std::io::stdin()
         .read_line(&mut answer)
@@ -577,14 +583,13 @@ fn cmd_config(json: bool, env: Option<&str>) -> Result<()> {
     let root = collection_root(&cwd()?)?;
     let config = basamento_core::config::load_env(&root, env)?;
     if json {
-        println!("{}", basamento_core::config::render::json(&config)?);
+        out_line(basamento_core::config::render::json(&config)?)
     } else {
-        print!("{}", basamento_core::config::render::text(&config)?);
+        out(basamento_core::config::render::text(&config)?)?;
         // A comment, so the text above still reads back as the same settings.
         let reader = basamento_core::config::readers::resolved_name(&config.parse);
-        println!("# pdf reader: {reader}");
+        out_line(format_args!("# pdf reader: {reader}"))
     }
-    Ok(())
 }
 
 fn cmd_status(json: bool, env: Option<&str>) -> Result<ExitCode> {
@@ -592,10 +597,10 @@ fn cmd_status(json: bool, env: Option<&str>) -> Result<ExitCode> {
     let home = basamento_core::embed::default_home()?;
     let report = basamento_core::status::status_in(&root, env, &home);
     if json {
-        println!("{}", report.to_json());
+        out_line(report.to_json())?;
     } else {
-        print!("{}", report.render());
-        println!("{}", basamento_core::service::watch_status(&root));
+        out(report.render())?;
+        out_line(basamento_core::service::watch_status(&root))?;
     }
     Ok(ExitCode::from(report.exit_code()))
 }
@@ -645,22 +650,25 @@ fn cmd_query(search: &Search) -> Result<ExitCode> {
         print_freshness(if many { name } else { "" }, fresh);
     }
     for problem in &answer.problems {
-        eprintln!("basamento: {}: {}", problem.collection, problem.message);
+        err_line(format_args!(
+            "basamento: {}: {}",
+            problem.collection, problem.message
+        ));
     }
     // Exit 1 only when every selected collection failed.
     let failed = answer.problems.len() == selection.len();
     if search.json {
         match answer.problems.first() {
             Some(problem) if failed && selection.len() == 1 => {
-                println!("{}", problem_error_json(problem));
+                out_line(problem_error_json(problem))?;
             }
-            _ => println!("{}", to_json(&search.text, mode, &answer)),
+            _ => out_line(to_json(&search.text, mode, &answer))?,
         }
     } else if !failed {
-        print_hits(&answer.hits, &search.text);
+        print_hits(&answer.hits, &search.text)?;
     }
     for (collection, field) in &answer.missing_fields {
-        eprintln!("basamento: {collection}: no document has the field `{field}`, so no passage matches it");
+        err_line(format_args!("basamento: {collection}: no document has the field `{field}`, so no passage matches it"));
     }
     Ok(if failed {
         ExitCode::from(1)
@@ -723,11 +731,10 @@ fn cmd_eval(
         eval::require_recall(&report, min)?;
     }
     if json {
-        println!("{}", eval::to_json(&report));
+        out_line(eval::to_json(&report))
     } else {
-        print!("{}", eval::render(&report, failures));
+        out(eval::render(&report, failures))
     }
-    Ok(())
 }
 
 fn cmd_collections(action: Option<CollectionsAction>) -> Result<()> {
@@ -736,92 +743,11 @@ fn cmd_collections(action: Option<CollectionsAction>) -> Result<()> {
         None => print_collections(&collections::list(&registry), SystemTime::now()),
         Some(CollectionsAction::Forget { name }) => {
             let folder = collections::forget(&name, &mut registry)?;
-            println!(
+            out_line(format_args!(
                 "Forgot {name}. Its folder, {}, and its index were left as they are.",
                 folder.display()
-            );
+            ))
         }
-    }
-    Ok(())
-}
-
-/// One block per collection: its name and folder, then what its index holds.
-fn print_collections(rows: &[collections::Row], now: SystemTime) {
-    if rows.is_empty() {
-        println!("No collection is registered yet. Run `basamento init` in a folder to start one.");
-        return;
-    }
-    for row in rows {
-        let missing = if row.missing { " (folder missing)" } else { "" };
-        println!("{}  {}{missing}", row.name, row.folder.display());
-        if let Some(problem) = &row.problem {
-            println!("  problem: {problem}");
-        }
-        let files = row
-            .files
-            .map_or_else(|| "-".to_owned(), |n| plural(n, "file"));
-        let passages = row
-            .passages
-            .map_or_else(|| "-".to_owned(), |n| plural(n, "passage"));
-        let synced = match (row.missing, row.last_sync) {
-            (true, _) => "-".to_owned(),
-            (false, Some(time)) => collections::ago(time, now),
-            (false, None) => "never".to_owned(),
-        };
-        println!("  {files}, {passages}, last sync {synced}");
-    }
-}
-
-/// Tells on stderr what the freshness check did, so the answer on stdout stays clean.
-/// `prefix` names the collection when several are searched.
-fn print_freshness(prefix: &str, fresh: &Freshness) {
-    if fresh.synced > 0 {
-        eprintln!(
-            "{prefix}Synced {} changed {} before answering.",
-            fresh.synced,
-            if fresh.synced == 1 { "file" } else { "files" }
-        );
-    } else if fresh.busy {
-        eprintln!("{prefix}Another sync is running in this collection, so the answer comes from the index as it is.");
-    } else if fresh.pending > 0 {
-        eprintln!(
-            "{prefix}{} changed {} not in the index yet; the answer comes from the index as it is. Run `basamento sync` to update them.",
-            fresh.pending,
-            if fresh.pending == 1 { "file is" } else { "files are" }
-        );
-    }
-}
-
-/// Where a passage is in its file: pages for a PDF, lines for Markdown and text.
-fn location(passage: &Passage) -> String {
-    match (passage.page_start, passage.page_end) {
-        (Some(first), Some(last)) if first == last => format!("page {first}"),
-        (Some(first), Some(last)) => format!("pages {first}-{last}"),
-        _ => format!("lines {}-{}", passage.start_line, passage.end_line),
-    }
-}
-
-fn print_hits(hits: &[CollectionHit], text: &str) {
-    if hits.is_empty() {
-        println!("No passage contains {text:?}. Try other words, or run `basamento sync` if you changed the notes.");
-        return;
-    }
-    for (n, item) in hits.iter().enumerate() {
-        let entry = &item.hit.entry;
-        println!(
-            "{}. [{}] {}, {}",
-            n + 1,
-            item.collection,
-            entry.file,
-            location(&entry.passage)
-        );
-        if !entry.passage.heading_path.is_empty() {
-            println!("   {}", entry.passage.heading_path);
-        }
-        for line in entry.passage.text.lines() {
-            println!("   {line}");
-        }
-        println!();
     }
 }
 

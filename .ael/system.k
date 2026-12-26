@@ -401,3 +401,13 @@ ael.Component("compare-command") {
 impl.Bind(ref.component("compare-command")) {
     owns = [impl.glob("crates/basamento/src/compare_cmd.rs")]
 }
+
+ael.Component("output") {
+    parent = ref.component("cli")
+    title = "Output and errors"
+    statement = "Writes stdout and stderr; a closed pipe never panics."
+}
+
+impl.Bind(ref.component("output")) {
+    owns = [impl.glob("crates/basamento/src/output.rs")]
+}

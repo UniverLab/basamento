@@ -1,6 +1,7 @@
 //! Unit tests of the command line: the summaries and messages it prints.
 
 use super::*;
+use basamento_core::summary::plural;
 use basamento_core::{Progress, SyncReport};
 
 #[test]
