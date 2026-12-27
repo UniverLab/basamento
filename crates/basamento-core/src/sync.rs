@@ -29,9 +29,11 @@ use crate::pipeline::{self, PdfRunner};
 use crate::prompt::{Answer, Prompt};
 use crate::vectors;
 use crate::Progress;
+use sha2::{Digest, Sha256};
 
 mod chunking;
 pub(crate) use chunking::chunk_changed;
+use chunking::passage_bytes;
 
 /// Index key of the commands the files were read with (see [`crate::commands::Commands::state_text`]).
 pub const PARSE_COMMANDS_KEY: &str = "parse_commands";
@@ -286,10 +288,7 @@ pub fn sync_into(
     allow_empty: bool,
 ) -> Result<SyncReport> {
     let Target { root, env, state } = target;
-    if embedder.dimensions() == 0 {
-        // A remote service whose size was not configured tells it in its first answer.
-        embedder.embed_passages(&[" "])?;
-    }
+    probe_dimensions(embedder)?;
     let collection = pipeline::collection_key(root, &config.store, env);
     let (mut store, rebuilt) =
         pipeline::open_for_sync_store(&config.store, &collection, state, embedder.dimensions())?;
@@ -331,7 +330,65 @@ mod plan;
 
 pub(crate) use plan::{decide, same_stat};
 
-use batch::{batches, sync_batch, Run, Sinks, Totals};
+use batch::{batches, chunk_batch, sync_batch, Run, Sinks, Totals};
+
+/// A remote service whose size was not configured tells it in its first answer.
+fn probe_dimensions(embedder: &mut dyn Embedder) -> Result<()> {
+    if embedder.dimensions() == 0 {
+        embedder.embed_passages(&[" "])?;
+    }
+    Ok(())
+}
+
+/// The SHA-256 of the passages that a sync of `config` would store for the folder of `root`.
+/// The folder is read and chunked as a rebuild reads it, but no index is written and nothing is
+/// embedded: two settings with the same digest store the same passages, in the same order, with
+/// the same fields. Only the token counts of `embedder` are used.
+pub fn passages_digest(
+    root: &Path,
+    config: &config::Config,
+    embedder: &mut dyn Embedder,
+    runner: &PdfRunner,
+) -> Result<String> {
+    probe_dimensions(embedder)?;
+    let commands = Commands::from_parse(
+        &config.parse,
+        commands_consent::is_confirmed(root, &config.parse),
+    );
+    let source = pipeline::source_with(root, &config.source, &commands.extensions())?;
+    let parser = pipeline::parser_with(root, runner, commands);
+    let chunker = pipeline::chunker();
+    let stages = Stages {
+        source: source.as_ref(),
+        parser: parser.as_ref(),
+        chunker: chunker.as_ref(),
+        guard_empty: false,
+        allow_empty: false,
+    };
+    let run = Run {
+        stages,
+        chunk: &config.chunk,
+        provider: &config.embed.provider,
+        model: embedder.model_id().to_owned(),
+        chunking: config::chunking_text(&config.chunk),
+        previous: (String::new(), String::new()),
+        keep_previous: false,
+        rebuild: true,
+        stored: HashMap::new(),
+    };
+    let mut cache = Cache::open(root)?;
+    let listing = stages.source.list()?;
+    let mut skipped = Vec::new();
+    let mut hasher = Sha256::new();
+    let mut bytes = Vec::new();
+    for batch in batches(&listing.items, false, Vec::new()) {
+        let prepared = chunk_batch(&run, &mut cache, embedder, &batch, &mut skipped)?;
+        bytes.clear();
+        passage_bytes(&prepared.chunked, &mut bytes);
+        hasher.update(&bytes);
+    }
+    Ok(format!("{:x}", hasher.finalize()))
+}
 
 /// Runs one sync over the given stages and store. Only the contracts are used here.
 pub fn sync_stages(

@@ -57,8 +57,8 @@ fn label_width(outcome: &Outcome) -> usize {
 }
 
 fn row_line(winner: bool, width: usize, row: &Row) -> String {
-    format!(
-        "{:<3} {:<width$} {:>8.3} {:>8.3} {:>8.3} {:>5} {:>9} {:>9} {:>9} {:>11}\n",
+    let line = format!(
+        "{:<3} {:<width$} {:>8.3} {:>8.3} {:>8.3} {:>5} {:>9} {:>9} {:>9} {:>11}",
         if winner { "*" } else { "" },
         row.label,
         row.recall,
@@ -69,7 +69,11 @@ fn row_line(winner: bool, width: usize, row: &Row) -> String {
         millis(row.p95_ms),
         row.passages,
         row.index_bytes,
-    )
+    );
+    match &row.same_as {
+        Some(same) => format!("{line}  same passages as {same}\n"),
+        None => format!("{line}\n"),
+    }
 }
 
 fn millis(value: Option<f64>) -> String {
@@ -99,7 +103,7 @@ fn invalid_json(invalid: &Invalid) -> Value {
 }
 
 fn row_json(row: &Row, winner: bool) -> Value {
-    json!({
+    let mut value = json!({
         "settings": label(&row.settings),
         "recall": row.recall,
         "mrr": row.mrr,
@@ -111,5 +115,9 @@ fn row_json(row: &Row, winner: bool) -> Value {
         "passages": row.passages,
         "index_bytes": row.index_bytes,
         "winner": winner,
-    })
+    });
+    if let (Some(same), Some(object)) = (&row.same_as, value.as_object_mut()) {
+        object.insert("same_as".to_owned(), json!(same));
+    }
+    value
 }

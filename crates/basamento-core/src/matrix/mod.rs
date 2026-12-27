@@ -5,6 +5,7 @@
 pub mod cli;
 pub mod grid;
 pub mod record;
+pub mod same;
 pub mod stats;
 pub mod table;
 pub mod write;
@@ -31,9 +32,10 @@ use crate::pipeline;
 use crate::prompt::{Answer, Prompt};
 use crate::query::{query_at, Ask, Models};
 use crate::rerank::Reranker;
-use crate::sync::{sync_into, Target};
+use crate::sync::{passages_digest, sync_into, Target};
 use crate::Progress;
-use grid::{Grid, Invalid, Setting};
+use grid::{Combo, Grid, Invalid, Setting};
+use same::twin_of;
 
 /// Most combinations a matrix runs without `--max-combinations`.
 pub const LIMIT: usize = 64;
@@ -86,6 +88,8 @@ pub struct Row {
     pub passages: usize,
     /// Bytes the index takes on disk.
     pub index_bytes: u64,
+    /// The label of the measured row this one copies: its passages are the same.
+    pub same_as: Option<String>,
 }
 
 /// Everything `eval --matrix` prints.
@@ -213,32 +217,65 @@ pub fn run(
     let mut records = record::load(&folder);
     for (index, combo) in plan.grid.valid.iter().enumerate() {
         let label = grid::combo_label(combo);
-        if records.iter().any(|done| done.settings == label) {
+        if records
+            .iter()
+            .any(|done| done.settings == label && done.passages_hash.is_some())
+        {
             continue;
         }
         let state = folder.join(format!("combo-{index}"));
-        let done = build_and_score(root, &state, combo, plan, k, &mut deps)?;
+        let earlier = Earlier {
+            combos: plan.grid.valid.get(..index).unwrap_or_default(),
+            records: &records,
+        };
+        let done = build_and_score(root, &state, combo, plan, k, &mut deps, &earlier)?;
         record::append(&folder, &done)?;
-        records.push(done);
+        record::put(&mut records, done);
     }
     let outcome = outcome(plan, k, &records);
     fs::remove_dir_all(&folder).map_err(|source| io(&folder, source))?;
     Ok(outcome)
 }
 
+/// The combinations before the one being measured, and the records saved so far.
+struct Earlier<'a> {
+    combos: &'a [Combo],
+    records: &'a [record::Record],
+}
+
+/// The settings that make two combinations differ whatever their passages: the embedding,
+/// retrieval and store settings, as JSON. The store is the one the collection asks for, not
+/// the temporary SQLite index a combination is built in.
+fn settings_key(config: &Config) -> Result<String> {
+    serde_json::to_string(&(&config.embed, &config.retrieve, &config.store))
+        .map_err(|err| Error::Eval(err.to_string()))
+}
+
 /// Builds the temporary index of one combination, scores it and times its queries. The index
-/// is removed afterwards; only its size is kept.
+/// is removed afterwards; only its size is kept. A combination whose passages equal those of an
+/// earlier measured one, with the same settings, copies that record instead of being measured.
 fn build_and_score(
     root: &Path,
     state: &Path,
-    combo: &grid::Combo,
+    combo: &Combo,
     plan: &Plan,
     k: usize,
     deps: &mut Deps<'_>,
+    earlier: &Earlier<'_>,
 ) -> Result<record::Record> {
     let mut model = (deps.embedder)(&combo.config.embed)?;
-    let models_reranker = (deps.reranker)(&combo.config.retrieve)?;
     let runner = pipeline::pdf_runner()?;
+    let key = settings_key(&combo.config)?;
+    let digest = passages_digest(root, &combo.config, model.as_mut(), &runner)?;
+    let label = grid::combo_label(combo);
+    if let Some(twin) = twin_of(earlier.combos, earlier.records, &digest, &key) {
+        return Ok(record::Record {
+            settings: label,
+            same_as: Some(twin.settings.clone()),
+            ..twin.clone()
+        });
+    }
+    let models_reranker = (deps.reranker)(&combo.config.retrieve)?;
     // A combination's index is a temporary SQLite file, whatever `[store]` the collection uses.
     let mut config = combo.config.clone();
     config.store = config::Store {
@@ -292,7 +329,7 @@ fn build_and_score(
     let index_bytes = dir_bytes(state);
     fs::remove_dir_all(state).map_err(|source| io(state, source))?;
     Ok(record::Record {
-        settings: grid::combo_label(combo),
+        settings: label,
         recall: row.recall,
         mrr: row.mrr,
         ndcg: row.ndcg,
@@ -300,6 +337,9 @@ fn build_and_score(
         times,
         passages: report.passages,
         index_bytes,
+        passages_hash: Some(digest),
+        settings_key: Some(key),
+        same_as: None,
     })
 }
 
@@ -392,6 +432,7 @@ fn row_of(settings: &[Setting], label: String, done: &record::Record) -> Row {
         p95_ms: p95,
         passages: done.passages,
         index_bytes: done.index_bytes,
+        same_as: done.same_as.clone(),
     }
 }
 
@@ -421,12 +462,12 @@ fn per_question(records: &[record::Record], label: &str) -> Option<Vec<f64>> {
         .map(|done| done.per_question.clone())
 }
 
-/// Among the rows tied with the first: the lowest median time rounded to 10 ms, then the
-/// smallest index, then the first in order.
+/// Among the rows tied with the first, and measured rather than copied: the lowest median time
+/// rounded to 10 ms, then the smallest index, then the first in order.
 fn winner_of(rows: &[Row]) -> Option<usize> {
     rows.iter()
         .enumerate()
-        .filter(|(_, row)| row.tied)
+        .filter(|(_, row)| row.tied && row.same_as.is_none())
         .min_by(|(i, a), (j, b)| {
             rounded(a.p50_ms)
                 .total_cmp(&rounded(b.p50_ms))
@@ -532,6 +573,7 @@ mod tests {
             p95_ms: Some(p50),
             passages: 0,
             index_bytes,
+            same_as: None,
         }
     }
 

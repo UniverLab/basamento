@@ -4,7 +4,9 @@
 
 use std::collections::HashMap;
 
-use super::{chunk_changed, decide, embed_missing, sentence_vectors, Stages};
+use super::chunking::{chunk_changed, Chunked};
+use super::plan::{decide, Plan};
+use super::{embed_missing, sentence_vectors, Stages};
 use crate::cache::{Cache, PARSE};
 use crate::chunk::{cut_for, Chars};
 use crate::config;
@@ -97,36 +99,40 @@ pub(super) fn batches(items: &[Item], one_by_one: bool, removed: Vec<String>) ->
         .collect()
 }
 
-/// Reads, chunks, embeds and commits one batch of items.
-pub(super) fn sync_batch(
+/// What chunking one batch gives: the plan of its files, their passages and parents, and the
+/// sentence vectors that were damaged in the cache.
+pub(super) struct Prepared {
+    pub(super) plan: Plan,
+    pub(super) chunked: Chunked,
+    pub(super) sentence_damaged: usize,
+}
+
+/// Reads and chunks one batch of items, without embedding or storing anything. Parsed text
+/// goes to the cache, as it does for every sync.
+pub(super) fn chunk_batch(
     run: &Run,
-    io: &mut Sinks,
+    cache: &mut Cache,
+    embedder: &mut dyn Embedder,
     batch: &Batch,
     skipped: &mut Vec<(String, String)>,
-) -> Result<Totals> {
+) -> Result<Prepared> {
     let mut plan = decide(
         &run.stages,
         batch.items,
         &run.stored,
         run.rebuild,
-        io.cache,
+        cache,
         skipped,
     )?;
     plan.removed = batch.gone.clone();
-    io.cache.put_all(PARSE, &plan.parse_puts)?;
+    cache.put_all(PARSE, &plan.parse_puts)?;
     let (sentence_vectors, sentence_damaged) = if run.chunk.strategy == "semantic" {
-        sentence_vectors(
-            &plan.changed,
-            io.cache,
-            io.embedder,
-            run.provider,
-            &run.model,
-        )?
+        sentence_vectors(&plan.changed, cache, embedder, run.provider, &run.model)?
     } else {
         (HashMap::new(), 0)
     };
     let chunked = {
-        let token_measure = TokenMeasure(&*io.embedder);
+        let token_measure = TokenMeasure(&*embedder);
         let measure: &dyn Measure = if run.chunk.unit == "tokens" {
             &token_measure
         } else {
@@ -138,6 +144,25 @@ pub(super) fn sync_batch(
         };
         chunk_changed(&plan.changed, run.stages.chunker, &cut, &sentence_vectors)?
     };
+    Ok(Prepared {
+        plan,
+        chunked,
+        sentence_damaged,
+    })
+}
+
+/// Reads, chunks, embeds and commits one batch of items.
+pub(super) fn sync_batch(
+    run: &Run,
+    io: &mut Sinks,
+    batch: &Batch,
+    skipped: &mut Vec<(String, String)>,
+) -> Result<Totals> {
+    let Prepared {
+        plan,
+        chunked,
+        sentence_damaged,
+    } = chunk_batch(run, io.cache, io.embedder, batch, skipped)?;
     let vectors = embed_missing(
         io.store,
         io.embedder,

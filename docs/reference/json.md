@@ -26,6 +26,10 @@ For a PDF passage, `start_line` and `end_line` are `null` and `page_start` and `
 
 - `--json` prints the same numbers as one document (`json_version` 1), with the failures always included.
 
+## Eval matrix (`eval --matrix --json`)
+
+`--json` prints the matrix as one document (`json_version` 1): `k`, `questions`, `weak`, `invalid` and `combinations`. Each combination has its `settings`, the measures, `winner` and `passages`. A combination whose passages are the same as those of an earlier measured one carries `same_as`, the label of that measured combination, and its scores, times and index size are that combination's; the field is absent on every other row. A winner is never a row with `same_as`.
+
 ## Eval comparison
 
 `--json` prints the same numbers as one document (`json_version` 1): `a` and `b` with their `environment`, `store`, `recall`, `mrr`, `ndcg`, `p50_ms` and `p95_ms`, then `difference`, `disagreements` and `different`.

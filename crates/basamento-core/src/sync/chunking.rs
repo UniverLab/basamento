@@ -289,3 +289,49 @@ mod union_tests {
         assert_eq!(union_sections(&members), ["A", "B"]);
     }
 }
+
+/// Writes what a sync stores of `chunked` to `out`: each passage in order with its hash, then
+/// each parent with the indexes of its passages. Every field is written as its length and its
+/// bytes, and every list with its count, so two chunkings give the same bytes only when they
+/// store the same text in the same order.
+pub(crate) fn passage_bytes(chunked: &Chunked, out: &mut Vec<u8>) {
+    for (entry, hash) in &chunked.passages {
+        entry_bytes(entry, out);
+        field(out, hash);
+    }
+    for (parent, members) in &chunked.parents {
+        entry_bytes(parent, out);
+        field(out, &members.len().to_string());
+        for index in members {
+            field(out, &index.to_string());
+        }
+    }
+}
+
+/// Every stored field of one passage or parent, in a fixed order.
+fn entry_bytes(entry: &Entry, out: &mut Vec<u8>) {
+    let passage = &entry.passage;
+    field(out, &entry.file);
+    field(out, &entry.context);
+    field(out, &passage.heading_path);
+    field(out, &passage.start_line.to_string());
+    field(out, &passage.end_line.to_string());
+    field(out, &optional(passage.page_start));
+    field(out, &optional(passage.page_end));
+    field(out, &passage.text);
+    field(out, &passage.sections.len().to_string());
+    for section in &passage.sections {
+        field(out, section);
+    }
+}
+
+/// A number, or `-` when there is none.
+fn optional(value: Option<usize>) -> String {
+    value.map_or_else(|| "-".to_owned(), |number| number.to_string())
+}
+
+/// `text` as its length, a colon and its bytes.
+fn field(out: &mut Vec<u8>, text: &str) {
+    out.extend_from_slice(format!("{}:", text.len()).as_bytes());
+    out.extend_from_slice(text.as_bytes());
+}

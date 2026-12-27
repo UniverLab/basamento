@@ -1,9 +1,11 @@
 //! `eval --matrix` on the bilingual fixture: counts, refusals, resume, the weak warning and
 //! `--write`, with the fake embedder and temporary collections.
 
+use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 
 use basamento_core::embed::fake::FakeEmbedder;
 use basamento_core::embed::Embedder;
@@ -13,7 +15,9 @@ use basamento_core::matrix::record::{self, Record};
 use basamento_core::matrix::table::{self, render};
 use basamento_core::matrix::write::write_winner;
 use basamento_core::matrix::{plan, run, Deps, Outcome, Plan, Row, LIMIT};
+use basamento_core::pipeline::pdf_runner;
 use basamento_core::rerank::Reranker;
+use basamento_core::sync::passages_digest;
 use basamento_core::{sync_with, Config};
 use tempfile::TempDir;
 use toml::Value;
@@ -163,6 +167,9 @@ fn an_interrupted_matrix_continues_from_its_records() {
             times: vec![1.0, 2.0, 3.0],
             passages: 7,
             index_bytes: 4096,
+            passages_hash: Some("x".to_owned()),
+            settings_key: Some(String::new()),
+            same_as: None,
         },
     )
     .expect("record");
@@ -222,6 +229,7 @@ fn the_json_names_the_winner_and_the_weak_comparison() {
         p95_ms: Some(20.0),
         passages: 9,
         index_bytes: 2048,
+        same_as: None,
     };
     let outcome = Outcome {
         k: 5,
@@ -257,6 +265,7 @@ fn row_labelled(label: &str) -> Row {
         p95_ms: None,
         passages: 9,
         index_bytes: 2048,
+        same_as: None,
     }
 }
 
@@ -295,4 +304,169 @@ fn the_settings_column_is_never_narrower_than_its_header() {
     assert!(header.starts_with("    settings "), "{text}");
     let widths: Vec<usize> = text.lines().map(|line| line.chars().count()).collect();
     assert!(widths.iter().all(|width| *width == widths[0]), "{text}");
+}
+
+/// A fake embedder that counts the queries it embeds, so a test sees how often a combination is
+/// searched.
+struct Counting {
+    inner: FakeEmbedder,
+    queries: Rc<Cell<usize>>,
+}
+
+impl Embedder for Counting {
+    fn model_id(&self) -> &str {
+        self.inner.model_id()
+    }
+
+    fn dimensions(&self) -> usize {
+        self.inner.dimensions()
+    }
+
+    fn embed_passages(&mut self, texts: &[&str]) -> basamento_core::Result<Vec<Vec<f32>>> {
+        self.inner.embed_passages(texts)
+    }
+
+    fn embed_query(&mut self, text: &str) -> basamento_core::Result<Vec<f32>> {
+        self.queries.set(self.queries.get() + 1);
+        self.inner.embed_query(text)
+    }
+
+    fn count_tokens(&self, text: &str) -> basamento_core::Result<usize> {
+        self.inner.count_tokens(text)
+    }
+}
+
+/// Runs `values` over a fresh copy of the fixture with counting fake embedders. Returns the
+/// outcome and the number of queries embedded.
+#[cfg(test)]
+fn run_counting(values: &BTreeMap<String, Vec<Value>>, resume: &[Record]) -> (Outcome, usize) {
+    let dir = synced();
+    let qa = qa_text(dir.path());
+    let plan = plan(dir.path(), None, &qa, values, None).expect("plan");
+    let folder = dir.path().join(".basamento/matrix").join(&plan.hash);
+    fs::create_dir_all(&folder).expect("folder");
+    for record in resume {
+        record::append(&folder, record).expect("record");
+    }
+    let queries = Rc::new(Cell::new(0));
+    let mut progress = |_: basamento_core::Progress| {};
+    let mut embed =
+        |_: &basamento_core::config::Embed| -> basamento_core::Result<Box<dyn Embedder>> {
+            Ok(Box::new(Counting {
+                inner: FakeEmbedder::new(),
+                queries: Rc::clone(&queries),
+            }))
+        };
+    let mut rerank = no_reranker;
+    let deps = Deps {
+        embedder: &mut embed,
+        reranker: &mut rerank,
+        progress: &mut progress,
+        assume_yes: true,
+        approve: &mut |_| basamento_core::prompt::Answer::NoTerminal,
+    };
+    let outcome = run(dir.path(), None, &plan, 5, deps).expect("run");
+    (outcome, queries.get())
+}
+
+#[test]
+fn strategies_with_the_same_passages_are_measured_once() {
+    let one = run_counting(&matrix(&[("chunk.strategy", vec![text("markdown")])]), &[]);
+    let two = run_counting(
+        &matrix(&[("chunk.strategy", vec![text("markdown"), text("recursive")])]),
+        &[],
+    );
+    assert_eq!(two.0.rows.len(), 2);
+    let copy = two
+        .0
+        .rows
+        .iter()
+        .find(|row| row.same_as.is_some())
+        .expect("the second strategy copies the first");
+    let measured = two
+        .0
+        .rows
+        .iter()
+        .find(|row| row.same_as.is_none())
+        .expect("the first strategy is measured");
+    assert_eq!(copy.same_as.as_deref(), Some(measured.label.as_str()));
+    assert_eq!(copy.ndcg, one.0.rows[0].ndcg);
+    assert_eq!(copy.index_bytes, one.0.rows[0].index_bytes);
+    assert_eq!(two.1, one.1, "the copy is never searched");
+    assert_eq!(two.0.winner, Some(0), "the winner is the measured row");
+    assert!(render(&two.0).contains(&format!("same passages as {}", measured.label)));
+}
+
+#[test]
+fn passages_that_differ_are_each_measured() {
+    let values = matrix(&[("chunk.strategy", vec![text("markdown"), text("fixed")])]);
+    let (outcome, _) = run_counting(&values, &[]);
+    assert_eq!(outcome.rows.len(), 2);
+    assert!(
+        outcome.rows.iter().all(|row| row.same_as.is_none()),
+        "{outcome:?}"
+    );
+}
+
+#[test]
+fn a_resumed_matrix_keeps_the_copy_of_a_saved_measurement() {
+    let values = matrix(&[("chunk.strategy", vec![text("markdown"), text("recursive")])]);
+    let dir = synced();
+    let qa = qa_text(dir.path());
+    let plan = plan(dir.path(), None, &qa, &values, None).expect("plan");
+    let config = &plan.grid.valid[0].config;
+    let digest = passages_digest(
+        dir.path(),
+        config,
+        &mut FakeEmbedder::new(),
+        &pdf_runner().expect("runner"),
+    )
+    .expect("digest");
+    let key =
+        serde_json::to_string(&(&config.embed, &config.retrieve, &config.store)).expect("key");
+    let label = grid::combo_label(&plan.grid.valid[0]);
+    let saved = Record {
+        settings: label.clone(),
+        recall: 0.5,
+        mrr: 0.5,
+        ndcg: 0.25,
+        per_question: vec![0.25; 10],
+        times: vec![1.0],
+        passages: 7,
+        index_bytes: 4096,
+        passages_hash: Some(digest),
+        settings_key: Some(key),
+        same_as: None,
+    };
+    let (outcome, queries) = run_counting(&values, &[saved]);
+    assert_eq!(queries, 0, "the saved measurement is not searched again");
+    let copy = outcome
+        .rows
+        .iter()
+        .find(|row| row.same_as.is_some())
+        .expect("a copy");
+    assert_eq!(copy.same_as.as_deref(), Some(label.as_str()));
+    assert_eq!(copy.ndcg, 0.25);
+}
+
+#[test]
+fn the_json_names_a_copy_and_only_a_copy() {
+    let mut copy = row_labelled("chunk.strategy=recursive");
+    copy.same_as = Some("chunk.strategy=markdown".to_owned());
+    let measured = row_labelled("chunk.strategy=markdown");
+    let outcome = Outcome {
+        k: 5,
+        questions: 30,
+        weak: false,
+        invalid: Vec::new(),
+        rows: vec![measured, copy],
+        winner: Some(0),
+    };
+    let json = table::to_json(&outcome);
+    assert!(json["combinations"][0].get("same_as").is_none());
+    assert_eq!(
+        json["combinations"][1]["same_as"],
+        "chunk.strategy=markdown"
+    );
+    assert_eq!(json["json_version"], 1);
 }

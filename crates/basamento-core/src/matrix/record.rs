@@ -30,6 +30,29 @@ pub struct Record {
     pub passages: usize,
     /// Bytes the index takes on disk.
     pub index_bytes: u64,
+    /// SHA-256 of the passages the combination stores; `None` in a record of an older format,
+    /// which is measured again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub passages_hash: Option<String>,
+    /// The embedding, retrieval and store settings, as JSON: a combination with other settings
+    /// is never equivalent, whatever its passages.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub settings_key: Option<String>,
+    /// The label of the measured combination this one reuses, when its passages are the same.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub same_as: Option<String>,
+}
+
+/// Puts `record` in `records`, in place of the record of the same combination, or at the end.
+pub fn put(records: &mut Vec<Record>, record: Record) {
+    if let Some(slot) = records
+        .iter_mut()
+        .find(|done| done.settings == record.settings)
+    {
+        *slot = record;
+    } else {
+        records.push(record);
+    }
 }
 
 /// The records already written in `dir`. A line that does not read (an interrupted write) is
