@@ -25,8 +25,9 @@ pub fn render(outcome: &Outcome) -> String {
             invalid.reason
         ));
     }
+    let width = label_width(outcome);
     text.push_str(&format!(
-        "{:<3} {:<44} {:>8} {:>8} {:>8} {:>5} {:>9} {:>9} {:>9} {:>11}\n",
+        "{:<3} {:<width$} {:>8} {:>8} {:>8} {:>5} {:>9} {:>9} {:>9} {:>11}\n",
         "",
         "settings",
         format!("R@{}", outcome.k),
@@ -39,16 +40,27 @@ pub fn render(outcome: &Outcome) -> String {
         "index bytes"
     ));
     for (index, row) in outcome.rows.iter().enumerate() {
-        text.push_str(&row_line(outcome.winner == Some(index), row));
+        text.push_str(&row_line(outcome.winner == Some(index), width, row));
     }
     text
 }
 
-fn row_line(winner: bool, row: &Row) -> String {
+/// The width of the settings column: the longest label, counted in characters, never below the header.
+fn label_width(outcome: &Outcome) -> usize {
+    outcome
+        .rows
+        .iter()
+        .map(|row| row.label.chars().count())
+        .max()
+        .unwrap_or(0)
+        .max("settings".len())
+}
+
+fn row_line(winner: bool, width: usize, row: &Row) -> String {
     format!(
-        "{:<3} {:<44} {:>8.3} {:>8.3} {:>8.3} {:>5} {:>9} {:>9} {:>9} {:>11}\n",
+        "{:<3} {:<width$} {:>8.3} {:>8.3} {:>8.3} {:>5} {:>9} {:>9} {:>9} {:>11}\n",
         if winner { "*" } else { "" },
-        truncate(&row.label, 44),
+        row.label,
         row.recall,
         row.mrr,
         row.ndcg,
@@ -62,10 +74,6 @@ fn row_line(winner: bool, row: &Row) -> String {
 
 fn millis(value: Option<f64>) -> String {
     value.map_or_else(|| "-".to_owned(), |ms| format!("{ms:.1}"))
-}
-
-fn truncate(text: &str, width: usize) -> String {
-    text.chars().take(width).collect()
 }
 
 /// The `--json` document of a matrix.

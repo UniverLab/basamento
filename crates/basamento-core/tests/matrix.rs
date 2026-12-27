@@ -243,3 +243,56 @@ fn the_json_names_the_winner_and_the_weak_comparison() {
     assert_eq!(combination["passages"], 9);
     assert!(render(&outcome).contains("weak comparison: 10 questions"));
 }
+
+fn row_labelled(label: &str) -> Row {
+    Row {
+        settings: vec![("chunk.strategy".to_owned(), text("fixed"))],
+        label: label.to_owned(),
+        recall: 1.0,
+        mrr: 0.5,
+        ndcg: 0.75,
+        interval: (0.0, 0.1),
+        tied: false,
+        p50_ms: None,
+        p95_ms: None,
+        passages: 9,
+        index_bytes: 2048,
+    }
+}
+
+#[test]
+fn the_table_prints_every_label_in_full() {
+    let first = "chunk.strategy=fixed retrieve.mode=words parse.pdf=alpha";
+    let second = "chunk.strategy=fixed retrieve.mode=words parse.pdf=beta";
+    assert!(first.chars().count() > 44 && second.chars().count() > 44);
+    let outcome = Outcome {
+        k: 5,
+        questions: 30,
+        weak: false,
+        invalid: Vec::new(),
+        rows: vec![row_labelled(first), row_labelled(second)],
+        winner: Some(0),
+    };
+    let text = render(&outcome);
+    assert!(text.contains(first), "{text}");
+    assert!(text.contains(second), "{text}");
+    let widths: Vec<usize> = text.lines().map(|line| line.chars().count()).collect();
+    assert!(widths.iter().all(|width| *width == widths[0]), "{text}");
+}
+
+#[test]
+fn the_settings_column_is_never_narrower_than_its_header() {
+    let outcome = Outcome {
+        k: 5,
+        questions: 30,
+        weak: false,
+        invalid: Vec::new(),
+        rows: vec![row_labelled("a=b")],
+        winner: None,
+    };
+    let text = render(&outcome);
+    let header = text.lines().next().expect("a header line");
+    assert!(header.starts_with("    settings "), "{text}");
+    let widths: Vec<usize> = text.lines().map(|line| line.chars().count()).collect();
+    assert!(widths.iter().all(|width| *width == widths[0]), "{text}");
+}
