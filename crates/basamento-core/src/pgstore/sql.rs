@@ -40,13 +40,17 @@ fn tables(schema: &str, dims: usize) -> String {
          collection text NOT NULL, id bigint NOT NULL, file text NOT NULL, \
          heading_path text NOT NULL, start_line integer NOT NULL, end_line integer NOT NULL, \
          text text NOT NULL, page_start integer, page_end integer, \
+         sections text NOT NULL DEFAULT '[]', \
          PRIMARY KEY (collection, id));\n\
+         ALTER TABLE \"{schema}\".parents ADD COLUMN IF NOT EXISTS sections text NOT NULL DEFAULT '[]';\n\
          CREATE TABLE IF NOT EXISTS \"{schema}\".passages (\
          collection text NOT NULL, id bigint NOT NULL, file text NOT NULL, \
          heading_path text NOT NULL, start_line integer NOT NULL, end_line integer NOT NULL, \
          text text NOT NULL, text_hash text NOT NULL, page_start integer, page_end integer, \
          context text, parent_id bigint, tsv tsvector NOT NULL, \
+         sections text NOT NULL DEFAULT '[]', \
          PRIMARY KEY (collection, id));\n\
+         ALTER TABLE \"{schema}\".passages ADD COLUMN IF NOT EXISTS sections text NOT NULL DEFAULT '[]';\n\
          CREATE INDEX IF NOT EXISTS \"{schema}_passages_tsv\" ON \"{schema}\".passages USING gin (tsv);\n\
          CREATE TABLE IF NOT EXISTS \"{schema}\".fields (\
          collection text NOT NULL, file text NOT NULL, name text NOT NULL, \

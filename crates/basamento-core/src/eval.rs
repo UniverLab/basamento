@@ -143,8 +143,8 @@ fn parse_line(number: usize, line: &str) -> Result<Question> {
     Ok(question)
 }
 
-/// Whether a passage is what a source asks for: the same file, a heading path that contains
-/// the heading (when one is named), and a page range that covers the page (when one is named).
+/// Whether a passage is what a source asks for: the same file, a section that contains the
+/// heading (when one is named), and a page range that covers the page (when one is named).
 #[must_use]
 pub fn matches(entry: &Entry, source: &Source) -> bool {
     let passage = &entry.passage;
@@ -152,13 +152,23 @@ pub fn matches(entry: &Entry, source: &Source) -> bool {
         && source
             .heading
             .as_ref()
-            .is_none_or(|heading| passage.heading_path.contains(heading.as_str()))
+            .is_none_or(|heading| holds_heading(passage, heading))
         && source.page.is_none_or(|page| {
             matches!(
                 (passage.page_start, passage.page_end),
                 (Some(first), Some(last)) if (first..=last).contains(&page)
             )
         })
+}
+
+/// Whether one of the sections the passage's lines touch has a heading path that contains
+/// `heading`. A passage with no recorded sections (a PDF, or an index not yet synced) is judged
+/// by its heading path.
+fn holds_heading(passage: &crate::chunk::Passage, heading: &str) -> bool {
+    if passage.sections.is_empty() {
+        return passage.heading_path.contains(heading);
+    }
+    passage.sections.iter().any(|path| path.contains(heading))
 }
 
 /// Converts a count to `f64`. Counts here are far below `u32::MAX`, so the clamp never applies.
@@ -664,6 +674,7 @@ mod tests {
                 end_line: 2,
                 page_start: pages.map(|(first, _)| first),
                 page_end: pages.map(|(_, last)| last),
+                sections: Vec::new(),
                 text: String::new(),
             },
             context: String::new(),
@@ -712,6 +723,30 @@ mod tests {
         let pdf = entry("papers/p.pdf", "", Some((3, 4)));
         assert!(matches(&pdf, &source("papers/p.pdf", None, Some(4))));
         assert!(!matches(&pdf, &source("papers/p.pdf", None, Some(5))));
+    }
+
+    #[test]
+    fn a_heading_is_found_in_any_section_the_passage_touches() {
+        let mut fixed = entry("notes/a.md", "", None);
+        fixed.passage.sections = vec!["A".to_owned(), "B Part".to_owned()];
+        assert!(matches(&fixed, &source("notes/a.md", Some("B"), None)));
+        assert!(matches(&fixed, &source("notes/a.md", Some("A"), None)));
+        assert!(!matches(&fixed, &source("notes/a.md", Some("C"), None)));
+        // The match is case-sensitive, as the substring rule always was.
+        assert!(!matches(&fixed, &source("notes/a.md", Some("b"), None)));
+    }
+
+    #[test]
+    fn a_passage_without_sections_is_judged_by_its_heading_path() {
+        let unsynced = entry("notes/a.md", "Lab > Setup", None);
+        assert!(matches(
+            &unsynced,
+            &source("notes/a.md", Some("Setup"), None)
+        ));
+        assert!(!matches(
+            &unsynced,
+            &source("notes/a.md", Some("Cleaning"), None)
+        ));
     }
 
     #[test]

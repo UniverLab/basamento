@@ -38,6 +38,7 @@ pub fn fill_with(store: &mut dyn Store, file: &str, text: &str, axis: usize, fie
             end_line: 1,
             page_start: None,
             page_end: None,
+            sections: Vec::new(),
             text: text.to_owned(),
         },
         context: String::new(),
@@ -232,6 +233,64 @@ pub fn check_store(store: &mut dyn Store) {
 
     check_sentence_words(store);
     check_filters(store);
+    check_sections(store);
+}
+
+/// The sections a passage records come back with it, from every store, and a passage stored
+/// without any reads back with none.
+fn check_sections(store: &mut dyn Store) {
+    let hash = sha256_hex(b"sectionword gearbox");
+    let mut entry = Entry {
+        file: "sections.md".to_owned(),
+        passage: Passage {
+            heading_path: "Lab > Setup".to_owned(),
+            start_line: 1,
+            end_line: 3,
+            page_start: None,
+            page_end: None,
+            sections: vec!["Lab > Setup".to_owned(), "Lab > Cleaning".to_owned()],
+            text: "sectionword gearbox".to_owned(),
+        },
+        context: String::new(),
+    };
+    store
+        .store_vectors(MODEL, &[(hash.as_str(), unit(7).as_slice())])
+        .unwrap();
+    let record = FileRecord {
+        path: entry.file.clone(),
+        size: 19,
+        mtime_ns: 1,
+        sha256: sha256_hex(b"sections.md"),
+        skipped: None,
+        fields_ok: true,
+    };
+    let commit = |passages: Vec<(Entry, String)>| Commit {
+        parents: Vec::new(),
+        drop_files: vec!["sections.md".to_owned()],
+        passages,
+        files: vec![record.clone()],
+        fields: vec![("sections.md".to_owned(), Vec::new())],
+        model: MODEL.to_owned(),
+        chunking: "contract".to_owned(),
+    };
+    store
+        .apply(&commit(vec![(entry.clone(), hash.clone())]))
+        .unwrap();
+    let ids = store
+        .search_words("sectionword", &Filter::default(), 5)
+        .unwrap();
+    let found = store.passages(&ids).unwrap();
+    assert_eq!(
+        found[0].entry.passage.sections,
+        ["Lab > Setup", "Lab > Cleaning"]
+    );
+    entry.passage.sections.clear();
+    store.apply(&commit(vec![(entry, hash)])).unwrap();
+    let ids = store
+        .search_words("sectionword", &Filter::default(), 5)
+        .unwrap();
+    let found = store.passages(&ids).unwrap();
+    assert!(found[0].entry.passage.sections.is_empty());
 }
 
 /// Words mode finds a passage holding one of the words; it never needs every word.

@@ -133,6 +133,21 @@ fn run_key(passage: &Passage, strategy: Strategy) -> String {
     }
 }
 
+/// The distinct sections of the members, in the order they first appear: the sections the
+/// parent's lines touch, since its members cover them.
+fn union_sections(members: &[Entry]) -> Vec<String> {
+    let mut sections: Vec<String> = Vec::new();
+    for path in members
+        .iter()
+        .flat_map(|member| member.passage.sections.iter())
+    {
+        if !sections.contains(path) {
+            sections.push(path.clone());
+        }
+    }
+    sections
+}
+
 /// The parent made of consecutive passages of one section: its text is the passages' texts
 /// joined with the repeated overlap left out, and its lines or pages run from the first
 /// passage to the last. `None` for no passages.
@@ -160,6 +175,7 @@ fn join_parent(members: &[Entry], overlap: usize, measure: &dyn Measure) -> Resu
             page_start: first.passage.page_start,
             page_end: last.passage.page_end,
             text,
+            sections: union_sections(members),
         },
         context: String::new(),
     }))
@@ -189,6 +205,7 @@ mod fit_tests {
             end_line: 1,
             page_start: None,
             page_end: None,
+            sections: Vec::new(),
             text: text.to_owned(),
         }
     }
@@ -241,5 +258,34 @@ mod fit_tests {
         let context =
             fitted_context("Guide", &part("Guide > Setup", &body), Some(&Chars)).expect("fit");
         assert_eq!(context, "");
+    }
+}
+
+#[cfg(test)]
+mod union_tests {
+    use super::union_sections;
+    use crate::chunk::Passage;
+    use crate::contract::Entry;
+
+    fn member(sections: &[&str]) -> Entry {
+        Entry {
+            file: "a.md".to_owned(),
+            passage: Passage {
+                heading_path: String::new(),
+                start_line: 1,
+                end_line: 1,
+                page_start: None,
+                page_end: None,
+                sections: sections.iter().map(|s| (*s).to_owned()).collect(),
+                text: String::new(),
+            },
+            context: String::new(),
+        }
+    }
+
+    #[test]
+    fn a_parent_lists_the_distinct_sections_of_its_members_in_order() {
+        let members = [member(&["A"]), member(&["A", "B"]), member(&[])];
+        assert_eq!(union_sections(&members), ["A", "B"]);
     }
 }

@@ -105,6 +105,7 @@ fn page_passage(run: &[(usize, &str)]) -> Passage {
         end_line: 0,
         page_start: pages.first().copied(),
         page_end: pages.last().copied(),
+        sections: Vec::new(),
         text: run
             .iter()
             .map(|(_, text)| *text)

@@ -19,6 +19,7 @@ mod fixed;
 mod fixed_proofs;
 mod pages;
 pub mod parent;
+mod scope;
 mod semantic;
 use blocks::{parse_blocks, sections, Block, Kind, Section};
 
@@ -40,6 +41,9 @@ pub struct Passage {
     pub page_end: Option<usize>,
     /// The passage text.
     pub text: String,
+    /// Distinct heading paths of the sections the passage's own lines touch, in document order.
+    /// Set for Markdown only; empty for PDF and plain text. The scorer reads it; nothing else does.
+    pub sections: Vec<String>,
 }
 
 /// Counts characters: the unit of `[chunk] unit = "chars"`.
@@ -99,13 +103,15 @@ pub fn chunk_text(content: &str, cut: &Cut) -> Result<Vec<Passage>> {
 
 /// Cuts a Markdown or plain text document with the strategy of `cut`.
 pub fn chunk_document(text: &str, markdown: bool, cut: &Cut) -> Result<Vec<Passage>> {
-    match cut.strategy {
-        Strategy::Fixed => fixed::chunk(text, markdown, cut),
-        Strategy::Semantic => semantic::chunk(text, markdown, cut),
+    let mut passages = match cut.strategy {
+        Strategy::Fixed => fixed::chunk(text, markdown, cut)?,
+        Strategy::Semantic => semantic::chunk(text, markdown, cut)?,
         Strategy::Markdown | Strategy::Recursive => {
-            chunk_sections(sections(parse_blocks(text, markdown)?), cut)
+            chunk_sections(sections(parse_blocks(text, markdown)?), cut)?
         }
-    }
+    };
+    scope::attach(text, markdown, &mut passages)?;
+    Ok(passages)
 }
 
 fn chunk_sections(sections: Vec<Section>, cut: &Cut) -> Result<Vec<Passage>> {
@@ -183,6 +189,7 @@ fn passage(group: &[Block], path: &str) -> Result<Passage> {
         end_line: last.end,
         page_start: None,
         page_end: None,
+        sections: Vec::new(),
         text: group
             .iter()
             .map(|block| block.text.as_str())
@@ -746,5 +753,26 @@ mod tests {
 
         let markdown = small(content);
         assert!(markdown.iter().any(|p| p.heading_path == "Title"));
+    }
+
+    #[test]
+    fn a_fixed_window_over_two_sections_records_both_and_not_a_third() {
+        // Line 7 ends section B and line 9 starts C: the first 32 characters reach only B.
+        let content = "# A\n\nalpha body\n\n# B\n\nbeta body\n\n# C\n\ngamma body";
+        let mut settings = config(32, 0);
+        settings.strategy = Strategy::Fixed;
+        let passages = chunk_document(content, true, &settings).expect("chunks");
+        assert_eq!(passages[0].sections, ["A", "B"]);
+        let last = passages.last().expect("a passage");
+        assert_eq!(last.sections, ["C"]);
+    }
+
+    #[test]
+    fn a_markdown_passage_records_its_section_and_plain_text_records_none() {
+        let content = "# A\n\nalpha body\n\n# B\n\nbeta body";
+        let markdown = chunk_markdown(content, &config(1600, 200)).expect("chunks");
+        assert_eq!(markdown[1].sections, ["B"]);
+        let plain = chunk_text(content, &config(1600, 200)).expect("chunks");
+        assert!(plain.iter().all(|p| p.sections.is_empty()));
     }
 }

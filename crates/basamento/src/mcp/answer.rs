@@ -101,6 +101,7 @@ mod tests {
                         text,
                         page_start: None,
                         page_end: None,
+                        sections: Vec::new(),
                     },
                     context: String::new(),
                 },

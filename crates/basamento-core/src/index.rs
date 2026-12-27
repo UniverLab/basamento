@@ -29,8 +29,8 @@ pub const INDEX_FILE: &str = "index.db";
 
 /// Layout version of the index this build writes. Version 3 adds the page columns of PDF
 /// passages; version 4 adds the context column, the passage-to-parent link and the parents
-/// table; version 5 adds the fields table and the record's `fields_ok`. An older index is upgraded in place (see [`upgrade`]); a newer one is left untouched.
-pub const SCHEMA_VERSION: u32 = 5;
+/// table; version 5 adds the fields table and the record's `fields_ok`; version 6 adds the sections of each passage and parent. An older index is upgraded in place (see [`upgrade`]); a newer one is left untouched.
+pub const SCHEMA_VERSION: u32 = 6;
 
 /// What `open` says when an older index cannot be upgraded; `sync` then rebuilds it.
 const NOT_UPGRADED: &str = "the index format is older and could not be upgraded; run basamento sync to rebuild it from the folder";
@@ -49,6 +49,7 @@ const SCHEMA: &str = "CREATE VIRTUAL TABLE IF NOT EXISTS passages USING fts5(
     page_end UNINDEXED,
     context,
     parent_id UNINDEXED,
+    sections UNINDEXED,
     tokenize = 'unicode61 remove_diacritics 2'
 );
 CREATE TABLE IF NOT EXISTS parents (
@@ -59,7 +60,8 @@ CREATE TABLE IF NOT EXISTS parents (
     end_line INTEGER NOT NULL,
     text TEXT NOT NULL,
     page_start INTEGER,
-    page_end INTEGER
+    page_end INTEGER,
+    sections TEXT NOT NULL DEFAULT '[]'
 );
 CREATE TABLE IF NOT EXISTS files (
     path TEXT PRIMARY KEY,
@@ -348,7 +350,7 @@ impl Index {
     /// The parents with these rowids, in the order given.
     pub fn parents(&self, ids: &[i64]) -> Result<Vec<Found>> {
         let mut stmt = self.conn.prepare(
-            "SELECT id, file, heading_path, start_line, end_line, text, page_start, page_end
+            "SELECT id, file, heading_path, start_line, end_line, text, page_start, page_end, sections
              FROM parents WHERE id = ?1",
         )?;
         let mut found = Vec::with_capacity(ids.len());
@@ -381,7 +383,7 @@ impl Index {
     /// Passages matching an FTS5 expression, best match first, at most `limit`.
     pub fn search(&self, expression: &str, limit: usize) -> Result<Vec<Found>> {
         let mut stmt = self.conn.prepare(
-            "SELECT rowid, file, heading_path, start_line, end_line, text, page_start, page_end
+            "SELECT rowid, file, heading_path, start_line, end_line, text, page_start, page_end, sections
              FROM passages WHERE passages MATCH ?1
              ORDER BY bm25(passages) LIMIT ?2",
         )?;
@@ -472,7 +474,7 @@ impl Index {
     /// The passages with these rowids, in the order given.
     pub fn passages(&self, ids: &[i64]) -> Result<Vec<Found>> {
         let mut stmt = self.conn.prepare(
-            "SELECT rowid, file, heading_path, start_line, end_line, text, page_start, page_end
+            "SELECT rowid, file, heading_path, start_line, end_line, text, page_start, page_end, sections
              FROM passages WHERE rowid = ?1",
         )?;
         let mut found = Vec::with_capacity(ids.len());
@@ -674,8 +676,8 @@ fn insert_passage(
     tx.execute(
         "INSERT INTO passages
          (file, heading_path, start_line, end_line, text, text_hash, page_start, page_end,
-          context, parent_id)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+          context, parent_id, sections)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
         params![
             entry.file,
             entry.passage.heading_path,
@@ -687,6 +689,7 @@ fn insert_passage(
             entry.passage.page_end.map(to_i64).transpose()?,
             entry.context,
             parent,
+            sections::encode(&entry.passage.sections),
         ],
     )?;
     Ok(())
@@ -703,8 +706,8 @@ fn insert_parents(
     for (parent, members) in parents {
         tx.execute(
             "INSERT INTO parents
-             (file, heading_path, start_line, end_line, text, page_start, page_end)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+             (file, heading_path, start_line, end_line, text, page_start, page_end, sections)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
             params![
                 parent.file,
                 parent.passage.heading_path,
@@ -713,6 +716,7 @@ fn insert_parents(
                 parent.passage.text,
                 parent.passage.page_start.map(to_i64).transpose()?,
                 parent.passage.page_end.map(to_i64).transpose()?,
+                sections::encode(&parent.passage.sections),
             ],
         )?;
         let id = tx.last_insert_rowid();
@@ -737,6 +741,7 @@ fn found_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Found> {
                 page_start: row_opt_usize(row, 6)?,
                 page_end: row_opt_usize(row, 7)?,
                 text: row.get(5)?,
+                sections: sections::decode(&row.get::<_, String>(8)?),
             },
             context: String::new(),
         },
@@ -748,4 +753,5 @@ pub use cache_rows::CacheRows;
 mod fields;
 mod filter_sql;
 mod rows;
+pub(crate) mod sections;
 mod upgrade;

@@ -7,6 +7,7 @@ use super::store::{db_error, PgStore};
 use crate::contract::{Commit, Entry, FileRecord, CHUNKING_KEY, MODEL_KEY};
 use crate::error::{Error, Result};
 use crate::frontmatter::Field;
+use crate::index::sections;
 
 /// The table `name` of `schema`, quoted. The schema was checked when the store was opened.
 pub(super) fn table(schema: &str, name: &str) -> String {
@@ -152,9 +153,9 @@ fn insert_passage(
 ) -> Result<()> {
     let sql = format!(
         "INSERT INTO {} (collection, id, file, heading_path, start_line, end_line, text,
-         text_hash, page_start, page_end, context, parent_id, tsv)
+         text_hash, page_start, page_end, context, parent_id, tsv, sections)
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12,
-         to_tsvector('simple', public.unaccent($7)))",
+         to_tsvector('simple', public.unaccent($7)), $13)",
         table(scope.schema, "passages")
     );
     let passage = &entry.passage;
@@ -162,6 +163,7 @@ fn insert_passage(
     let end = to_i32(passage.end_line)?;
     let page_start = passage.page_start.map(to_i32).transpose()?;
     let page_end = passage.page_end.map(to_i32).transpose()?;
+    let sections = sections::encode(&passage.sections);
     tx.execute(
         &sql,
         &[
@@ -177,6 +179,7 @@ fn insert_passage(
             &page_end,
             &entry.context,
             &parent,
+            &sections,
         ],
     )
     .map(|_| ())
@@ -194,7 +197,7 @@ fn insert_parents(
     let first = next_id(tx, scope, "parents")?;
     let sql = format!(
         "INSERT INTO {} (collection, id, file, heading_path, start_line, end_line, text,
-         page_start, page_end) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
+         page_start, page_end, sections) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)",
         table(scope.schema, "parents")
     );
     for (next, (parent, members)) in (first..).zip(parents) {
@@ -203,6 +206,7 @@ fn insert_parents(
         let end = to_i32(passage.end_line)?;
         let page_start = passage.page_start.map(to_i32).transpose()?;
         let page_end = passage.page_end.map(to_i32).transpose()?;
+        let sections = sections::encode(&passage.sections);
         tx.execute(
             &sql,
             &[
@@ -215,6 +219,7 @@ fn insert_parents(
                 &passage.text,
                 &page_start,
                 &page_end,
+                &sections,
             ],
         )
         .map_err(|err| db_error(&err))?;

@@ -106,7 +106,7 @@ pub fn search_vector(
 /// The passages with these ids, in the order given.
 pub fn passages(client: &mut Client, store: &PgStore, ids: &[i64]) -> Result<Vec<Found>> {
     let sql = format!(
-        "SELECT id, file, heading_path, start_line, end_line, text, page_start, page_end
+        "SELECT id, file, heading_path, start_line, end_line, text, page_start, page_end, sections
          FROM {} WHERE collection = $1 AND id = $2",
         table(store.schema(), "passages")
     );
@@ -116,7 +116,7 @@ pub fn passages(client: &mut Client, store: &PgStore, ids: &[i64]) -> Result<Vec
 /// The parents with these ids, in the order given.
 pub fn parents(client: &mut Client, store: &PgStore, ids: &[i64]) -> Result<Vec<Found>> {
     let sql = format!(
-        "SELECT id, file, heading_path, start_line, end_line, text, page_start, page_end
+        "SELECT id, file, heading_path, start_line, end_line, text, page_start, page_end, sections
          FROM {} WHERE collection = $1 AND id = $2",
         table(store.schema(), "parents")
     );
@@ -316,6 +316,7 @@ fn found_row(row: &Row) -> Result<Found> {
                 page_start: page_start.map(to_usize).transpose()?,
                 page_end: page_end.map(to_usize).transpose()?,
                 text: row.get(5),
+                sections: crate::index::sections::decode(&row.get::<_, String>(8)),
             },
             context: String::new(),
         },

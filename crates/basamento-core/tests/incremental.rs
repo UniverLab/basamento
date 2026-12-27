@@ -17,7 +17,7 @@ use std::time::Duration;
 use basamento_core::embed::fake::FakeEmbedder;
 use basamento_core::embed::{Embedder, EmbedderSource, DIMENSIONS};
 use basamento_core::error::Result;
-use basamento_core::index::Index;
+use basamento_core::index::{index_path, Index};
 use basamento_core::lock::SyncLock;
 use basamento_core::{init, refresh, sync_with, Error, Freshness, SyncReport};
 use tempfile::TempDir;
@@ -417,4 +417,32 @@ fn no_sync_skips_the_check_altogether() {
         Freshness::default()
     );
     assert!(words_found(dir.path(), "late").is_empty());
+}
+
+#[test]
+fn an_index_cut_before_sections_are_recorded_is_cut_again_and_keeps_its_vectors() {
+    let dir = collection();
+    write(
+        dir.path(),
+        "notes/a.md",
+        "# A\n\nalpha gearbox\n\n# B\n\nbeta oil\n",
+    );
+    let (first, _) = sync_counting(dir.path());
+    // Make the index look as one cut before sections were recorded: the old chunking text and
+    // no sections on any row.
+    let conn = rusqlite::Connection::open(index_path(dir.path())).expect("index file opens");
+    conn.execute(
+        "UPDATE meta SET value = replace(value, ';cut=2', '') WHERE key = 'chunking'",
+        [],
+    )
+    .expect("chunking changed");
+    conn.execute("UPDATE passages SET sections = '[]'", [])
+        .expect("sections cleared");
+    drop(conn);
+    let (second, embedded) = sync_counting(dir.path());
+    assert_eq!(embedded, 0);
+    assert_eq!(second.passages, first.passages);
+    let index = Index::open_existing(dir.path()).expect("index exists");
+    let hits = index.search("oil", 5).expect("search runs");
+    assert_eq!(hits[0].entry.passage.sections, ["B"]);
 }

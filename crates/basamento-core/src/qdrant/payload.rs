@@ -60,6 +60,7 @@ fn place_json(passage: &Passage) -> Json {
         "page_start": passage.page_start,
         "page_end": passage.page_end,
         "text": passage.text,
+        "sections": passage.sections,
     })
 }
 
@@ -126,6 +127,21 @@ fn merge(base: &mut Json, extra: Json) {
     }
 }
 
+/// The sections of a point: an array of heading paths. A point without the key has none.
+fn sections_of(payload: &Json) -> Vec<String> {
+    payload
+        .get("sections")
+        .and_then(Json::as_array)
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(Json::as_str)
+                .map(str::to_owned)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
 /// A passage or parent found by its point id.
 #[must_use]
 pub fn found_of(id: i64, payload: &Json) -> Found {
@@ -154,6 +170,7 @@ pub fn found_of(id: i64, payload: &Json) -> Found {
                 page_start: optional("page_start"),
                 page_end: optional("page_end"),
                 text: text("text").to_owned(),
+                sections: sections_of(payload),
             },
             context: text("context").to_owned(),
         },
@@ -184,5 +201,37 @@ pub fn record_of(payload: &Json) -> FileRecord {
             .get("fields_ok")
             .and_then(Json::as_bool)
             .unwrap_or(false),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{found_of, passage_json};
+    use crate::chunk::Passage;
+    use crate::contract::Entry;
+    use serde_json::json;
+
+    #[test]
+    fn a_passage_point_carries_its_sections_and_a_point_without_the_key_has_none() {
+        let entry = Entry {
+            file: "notes/a.md".to_owned(),
+            passage: Passage {
+                heading_path: "A > B".to_owned(),
+                start_line: 1,
+                end_line: 3,
+                page_start: None,
+                page_end: None,
+                sections: vec!["A".to_owned(), "A > B".to_owned()],
+                text: "body".to_owned(),
+            },
+            context: String::new(),
+        };
+        let payload = passage_json("notes", "g", &entry, "h", None, &[], None);
+        assert_eq!(payload["sections"], json!(["A", "A > B"]));
+        let found = found_of(7, &payload);
+        assert_eq!(found.entry.passage.sections, ["A", "A > B"]);
+        assert_eq!(found.entry.passage.heading_path, "A > B");
+        let bare = found_of(8, &json!({"path": "x.md"}));
+        assert!(bare.entry.passage.sections.is_empty());
     }
 }

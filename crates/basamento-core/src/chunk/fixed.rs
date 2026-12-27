@@ -1,7 +1,8 @@
 //! `fixed`: equal windows of the unit, cut without regard to sections. Only `fixed` crosses
 //! headings: a window takes the heading path that all of its lines share.
 
-use super::{longest_prefix, parse_blocks, sections, Passage, Section};
+use super::scope::heading_spans;
+use super::{longest_prefix, parse_blocks, sections, Passage};
 use crate::contract::Cut;
 use crate::error::Result;
 
@@ -22,18 +23,6 @@ pub(super) fn chunk(text: &str, markdown: bool, cut: &Cut) -> Result<Vec<Passage
         start = next_start(text, start, end, cut)?;
     }
     Ok(passages)
-}
-
-/// First and last line of a section, and its heading path.
-fn heading_spans(sections: &[Section]) -> Vec<(usize, usize, String)> {
-    sections
-        .iter()
-        .filter_map(|section| {
-            let first = section.blocks.first()?.start;
-            let last = section.blocks.last()?.end;
-            Some((first, last, section.path.clone()))
-        })
-        .collect()
 }
 
 /// The passage for the bytes `start..end` of `text`, without the white space at its ends, or
@@ -59,6 +48,7 @@ fn window(
         end_line,
         page_start: None,
         page_end: None,
+        sections: Vec::new(),
         text: trimmed.to_owned(),
     })
 }

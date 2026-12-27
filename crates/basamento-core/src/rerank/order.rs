@@ -72,6 +72,7 @@ mod tests {
                     text: file.to_owned(),
                     page_start: None,
                     page_end: None,
+                    sections: Vec::new(),
                 },
                 context: String::new(),
             },

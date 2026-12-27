@@ -131,7 +131,7 @@ impl.Bind(ref.component("basamento")) {
 }
 
 impl.Bind(ref.component("text")) {
-    owns = [impl.glob("crates/basamento-core/src/chunk*"), impl.glob("crates/basamento-core/src/fuse*"), impl.glob("crates/basamento-core/src/plan*"), impl.glob("crates/basamento-core/src/plan/**")]
+    owns = [impl.glob("crates/basamento-core/src/chunk*"), impl.glob("crates/basamento-core/src/fuse*"), impl.glob("crates/basamento-core/src/plan*"), impl.glob("crates/basamento-core/src/plan/**"), impl.glob("crates/basamento-core/src/chunk/**")]
 }
 
 impl.Bind(ref.component("store")) {

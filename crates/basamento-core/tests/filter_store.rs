@@ -85,6 +85,7 @@ fn store() -> (TempDir, Index) {
                     end_line: 1,
                     page_start: None,
                     page_end: None,
+                    sections: Vec::new(),
                     text: "alpha".to_owned(),
                 },
                 context: String::new(),

@@ -40,6 +40,7 @@ pub fn step_sql(version: u32) -> Option<&'static str> {
         2 => Some(V2_TO_V3),
         3 => Some(V3_TO_V4),
         4 => Some(V4_TO_V5),
+        5 => Some(V5_TO_V6),
         _ => None,
     }
 }
@@ -110,3 +111,29 @@ CREATE TABLE IF NOT EXISTS parents (
     page_start INTEGER,
     page_end INTEGER
 );";
+
+/// Version 5 to 6: passages and parents record the sections their lines touch. The passage rows
+/// are copied with their rowids, so their vectors still match, and their sections start empty;
+/// the parents gain the column with an empty list. Nothing is cut again here: the next sync cuts
+/// every file, because the chunking text changes, and reuses each vector whose text is the same.
+const V5_TO_V6: &str = "CREATE VIRTUAL TABLE passages_v6 USING fts5(
+    file UNINDEXED,
+    heading_path,
+    start_line UNINDEXED,
+    end_line UNINDEXED,
+    text,
+    text_hash UNINDEXED,
+    page_start UNINDEXED,
+    page_end UNINDEXED,
+    context,
+    parent_id UNINDEXED,
+    sections UNINDEXED,
+    tokenize = 'unicode61 remove_diacritics 2'
+);
+INSERT INTO passages_v6 (rowid, file, heading_path, start_line, end_line, text, text_hash,
+    page_start, page_end, context, parent_id, sections)
+    SELECT rowid, file, heading_path, start_line, end_line, text, text_hash,
+    page_start, page_end, context, parent_id, '' FROM passages;
+DROP TABLE passages;
+ALTER TABLE passages_v6 RENAME TO passages;
+ALTER TABLE parents ADD COLUMN sections TEXT NOT NULL DEFAULT '[]';";

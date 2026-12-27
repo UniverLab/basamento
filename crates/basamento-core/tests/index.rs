@@ -29,6 +29,7 @@ fn entry(file: &str, text: &str, start: usize) -> Entry {
             end_line: start + 2,
             page_start: None,
             page_end: None,
+            sections: Vec::new(),
             text: text.to_owned(),
         },
         context: String::new(),
@@ -265,6 +266,7 @@ fn parent_entry(file: &str, text: &str, lines: (usize, usize)) -> Entry {
             end_line: lines.1,
             page_start: None,
             page_end: None,
+            sections: Vec::new(),
             text: text.to_owned(),
         },
         context: String::new(),
@@ -334,4 +336,23 @@ fn parents_link_their_passages_and_passages_without_one_have_none() {
         index.parent_ids(&[lone_id]).expect("parent ids"),
         vec![None]
     );
+}
+
+#[test]
+fn the_sections_of_a_passage_are_stored_and_read_back_with_it() {
+    let dir = TempDir::new().expect("temp dir");
+    let mut index = Index::open(dir.path()).expect("index opens");
+    let mut stored = entry("a.md", "The gearbox needs oil.", 4);
+    stored.passage.sections = vec!["Lab > Setup".to_owned(), "Lab > Cleaning".to_owned()];
+    index
+        .replace_all(&[stored], &[axis(0)], "m")
+        .expect("stored");
+    drop(index);
+    let reopened = Index::open_existing(dir.path()).expect("index exists");
+    let hits = reopened.search("gearbox", 5).expect("search runs");
+    assert_eq!(
+        hits[0].entry.passage.sections,
+        ["Lab > Setup", "Lab > Cleaning"]
+    );
+    assert_eq!(hits[0].entry.passage.heading_path, "Lab > Setup");
 }

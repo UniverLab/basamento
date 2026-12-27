@@ -238,6 +238,8 @@ It runs the three modes (`words`, `meaning`, `hybrid`) and reports, for each one
 
 When `rerank` is on in `basamento.toml`, `eval` adds one more row, `reranked`: hybrid search with the second pass, scored the same way. Its line also gives the median and the 95th percentile of the query time, `query p50 … ms p95 … ms`, and the JSON row carries them as `p50_ms` and `p95_ms`. The times include the second pass, so the row shows what it costs. Without the second pass there is no such row and no timing.
 
+A question's `heading` is found when one of the sections that the passage's own lines touch has a heading path containing the text (case-sensitive). A passage in a `fixed` window that spans two sections counts for both; a passage that holds no section (a PDF, a text file, or an index not yet synced) is judged by its heading path. `eval`, `eval --matrix` and `eval --compare` all use this rule. An index built before this rule is cut again by the next `basamento sync`; until then its passages are judged by their heading path.
+
 #### Choosing a configuration: `eval --matrix`
 
 `[eval.matrix]` lists the values to compare, one key per setting of `[chunk]`, `[embed]`, `[retrieve]` or `[parse]`, written as `"section.key"`:

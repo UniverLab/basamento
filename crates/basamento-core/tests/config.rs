@@ -368,7 +368,7 @@ fn default_chunking_text_is_unchanged_by_the_new_settings() {
     let defaults = Config::default();
     assert_eq!(
         config::chunking_text(&defaults.chunk),
-        "max_passage_chars=1600;overlap_chars=200"
+        "max_passage_chars=1600;overlap_chars=200;cut=2"
     );
 }
 

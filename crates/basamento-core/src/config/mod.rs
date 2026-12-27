@@ -41,6 +41,10 @@ pub const UNITS: &[&str] = &["chars", "tokens"];
 pub const CONTEXTS: &[&str] = &["none", "headings"];
 /// Default cut point of `semantic`: the percentile of distances above which a cut is made.
 pub const SEMANTIC_THRESHOLD: f64 = 0.9;
+/// Version of how passages are cut. It is part of the chunking text, so a change makes `sync`
+/// cut every file again (version 2 records the sections of each passage). A passage whose
+/// embedded text is unchanged keeps its cached vector.
+pub const CUT_VERSION: u32 = 2;
 
 /// Commented file written by `init`. Every key shows its default.
 pub const TEMPLATE: &str = "\
@@ -475,6 +479,7 @@ pub fn chunking_text(chunk: &Chunk) -> String {
     if chunk.context != "none" {
         text.push_str(&format!(";context={}", chunk.context));
     }
+    text.push_str(&format!(";cut={CUT_VERSION}"));
     text
 }
 

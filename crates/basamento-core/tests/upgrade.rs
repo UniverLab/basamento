@@ -148,8 +148,10 @@ fn an_older_index_is_upgraded_in_place_and_keeps_its_passages() {
         basamento_core::contract::Store::unreadable_count(&index).expect("count"),
         0
     );
+    // A passage upgraded from version 5 records no sections until a sync cuts it again.
+    assert!(found[0].entry.passage.sections.is_empty());
     drop(index);
-    assert_eq!(stored_version(dir.path()), "5");
+    assert_eq!(stored_version(dir.path()), "6");
 }
 
 #[test]
@@ -159,7 +161,7 @@ fn sync_rebuilds_an_older_index_that_cannot_be_upgraded() {
     let report = sync_with(dir.path(), &mut FakeEmbedder::new(), &mut |_| {}).expect("sync");
     assert!(report.rebuilt);
     assert_eq!(report.passages, 1);
-    assert_eq!(stored_version(dir.path()), "5");
+    assert_eq!(stored_version(dir.path()), "6");
     let found = Index::open_existing(dir.path())
         .expect("index exists")
         .search("lathe", 5)
@@ -186,7 +188,7 @@ fn a_newer_index_is_refused_by_every_command_and_left_untouched() {
     Connection::open(index_path(dir.path()))
         .expect("index file opens")
         .execute(
-            "UPDATE meta SET value = '6' WHERE key = 'schema_version'",
+            "UPDATE meta SET value = '7' WHERE key = 'schema_version'",
             [],
         )
         .expect("version changed");
