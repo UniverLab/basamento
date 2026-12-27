@@ -93,7 +93,7 @@ A recipe is one set of pieces. You list the values to try under `[eval.matrix]` 
 
    You should see one line saying where the entry goes (`Claude Code: run this once, in any folder.`), then the command to run: `claude mcp add basamento -- basamento mcp`. The command writes nothing itself; you run it once.
 
-   The agent then has three tools: `collections` lists your collections, `search` answers a question from them with the passages and where they come from, and `sync` brings a collection up to date. To teach the agent when to search and how to cite, print the skill with `basamento skill`.
+   The agent then has three tools: `collections` lists your collections, `search` answers a question from them with the passages and where they come from, and `sync` brings a collection up to date. To teach the agent when to search, how to cite, and how to set a collection up and measure which recipe answers its questions best, print the skill with `basamento skill`.
 
 7. **Move a recipe to production.** Set the production source and store in `basamento.toml` under `[env.prod]`, build its index with `basamento sync --env prod`, and check how much its answers change with:
 
