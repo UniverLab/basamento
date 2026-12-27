@@ -45,6 +45,10 @@ pub const SEMANTIC_THRESHOLD: f64 = 0.9;
 /// cut every file again (version 2 records the sections of each passage). A passage whose
 /// embedded text is unchanged keeps its cached vector.
 pub const CUT_VERSION: u32 = 2;
+/// Version of how `fixed` and `semantic` cut PDFs: as plain text, over the joined paragraphs.
+/// It is part of the chunking text of those two strategies only, so the PDFs of an index built
+/// with them are cut again, and `markdown` and `recursive` keep the passages they had.
+pub const PDF_CUT_VERSION: u32 = 1;
 
 /// Commented file written by `init`. Every key shows its default.
 pub const TEMPLATE: &str = "\
@@ -478,6 +482,9 @@ pub fn chunking_text(chunk: &Chunk) -> String {
     }
     if chunk.context != "none" {
         text.push_str(&format!(";context={}", chunk.context));
+    }
+    if matches!(chunk.strategy.as_str(), "fixed" | "semantic") {
+        text.push_str(&format!(";pdf_cut={PDF_CUT_VERSION}"));
     }
     text.push_str(&format!(";cut={CUT_VERSION}"));
     text

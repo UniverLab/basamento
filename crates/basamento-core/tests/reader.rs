@@ -128,6 +128,49 @@ fn form_feeds_split_the_pages_so_results_cite_them() -> Step<()> {
     Ok(())
 }
 
+/// Syncs the three-page PDF of the form-feed script with `[chunk]` set to `chunk`, and returns
+/// the pages of the passage that finds `word`.
+fn pages_of_passage(chunk: &str, word: &str) -> Step<(Option<usize>, Option<usize>)> {
+    let scripts = at(TempDir::new(), "scripts")?;
+    let home = at(TempDir::new(), "home")?;
+    let _home = use_home(home.path());
+    let body = r"printf 'alpha one\f beta two\f gamma three\n'";
+    let reader = script(scripts.path(), "pages.sh", body)?;
+    let settings = format!("{}{chunk}", reader_settings("pages", &reader, &[]));
+    let root = collection(&settings)?;
+    at(fs::write(root.path().join("doc.pdf"), b"not read"), "write")?;
+    confirm(root.path())?;
+    sync(root.path())?;
+    let hits = at(query(root.path(), word, Mode::Words, 5, None), "query")?;
+    let [hit] = hits.as_slice() else {
+        return Err(format!("{word} should find one passage"));
+    };
+    let passage = &hit.entry.passage;
+    Ok((passage.page_start, passage.page_end))
+}
+
+#[test]
+fn fixed_cuts_a_pdf_and_cites_the_pages_it_spans() -> Step<()> {
+    // Windows of 14 characters over "alpha one\n\nbeta two\n\ngamma three": the window with
+    // "gamma" starts in the text of page 2 and ends on page 3.
+    let chunk = "[chunk]\nstrategy = \"fixed\"\nmax_passage_chars = 14\noverlap_chars = 0\n";
+    assert_eq!(
+        pages_of_passage(chunk, "gamma")?,
+        (Some(2), Some(3)),
+        "fixed windows ignore the page breaks"
+    );
+    Ok(())
+}
+
+#[test]
+fn semantic_cuts_a_pdf_and_cites_its_pages() -> Step<()> {
+    // Three sentences are one run under the limit, so the passage covers all three pages. The
+    // sync must give the PDF its sentence vectors, or semantic cutting fails.
+    let chunk = "[chunk]\nstrategy = \"semantic\"\nmax_passage_chars = 60\noverlap_chars = 0\n";
+    assert_eq!(pages_of_passage(chunk, "gamma")?, (Some(1), Some(3)));
+    Ok(())
+}
+
 #[test]
 fn a_name_that_is_not_a_reader_is_refused_with_the_valid_names() -> Step<()> {
     let path = Path::new("basamento.toml");

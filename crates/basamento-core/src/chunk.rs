@@ -19,12 +19,24 @@ mod fixed;
 mod fixed_proofs;
 mod pages;
 pub mod parent;
+mod pdf_text;
+#[cfg(test)]
+mod pdf_text_tests;
 mod scope;
 mod semantic;
 use blocks::{parse_blocks, sections, Block, Kind, Section};
 
 pub use pages::chunk_pages;
 pub use semantic::sentence_texts;
+
+/// The sentences `semantic` cuts a file with, in the order of its vectors: those of a Markdown
+/// or text file, or of the joined text of a PDF.
+pub fn sentence_texts_of(content: &Content) -> Result<Vec<String>> {
+    match content {
+        Content::Text { markdown, text, .. } => sentence_texts(text, *markdown),
+        Content::Pages(paragraphs) => sentence_texts(&pdf_text::joined(paragraphs), false),
+    }
+}
 
 /// One passage of a document, with where it sits in the file.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -85,8 +97,7 @@ impl Chunker for Splitter {
     fn chunk(&self, content: &Content, cut: &Cut) -> Result<Vec<Passage>> {
         match content {
             Content::Text { markdown, text, .. } => chunk_document(text, *markdown, cut),
-            // PDFs are cut by page-aware paragraph whatever the strategy.
-            Content::Pages(paragraphs) => chunk_pages(paragraphs, cut),
+            Content::Pages(paragraphs) => pdf_text::chunk(paragraphs, cut),
         }
     }
 }

@@ -439,11 +439,8 @@ fn sentence_vectors(
 ) -> Result<(SentenceVectors, usize)> {
     let mut files: Vec<(&str, Vec<String>)> = Vec::new();
     for (record, content) in changed {
-        if let Some(Content::Text { markdown, text, .. }) = content {
-            files.push((
-                record.path.as_str(),
-                chunk::sentence_texts(text, *markdown)?,
-            ));
+        if let Some(content) = content {
+            files.push((record.path.as_str(), chunk::sentence_texts_of(content)?));
         }
     }
     let mut wanted: Vec<(String, String)> = Vec::new();
