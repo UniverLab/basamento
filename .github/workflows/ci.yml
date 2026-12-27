@@ -13,6 +13,13 @@ jobs:
       # Cargo.toml sets `publish = false`, so `cargo publish --dry-run` would refuse it.
       publish-check: false
       use-nextest: true
+      # `live-stores` needs real servers: the job of that name below starts them and runs those
+      # tests, so the shared jobs use the default features.
+      feature-flags: ""
+      # The shared release build compiles for musl and Intel macOS, which this project cannot
+      # (sqlite-vec on musl, no ONNX Runtime for x86_64-apple-darwin) and does not ship.
+      # release.yml builds the four real targets, and its dry run rehearses them.
+      release-build: false
 
   live-stores:
     # The Store contract against a real Postgres with pgvector (tests/pg_live.rs) and a real Qdrant

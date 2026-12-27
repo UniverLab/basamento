@@ -87,7 +87,6 @@ pub fn is_stdout_error(err: &Error) -> bool {
 
 /// The exit code for an error that ended the command while it wrote standard output. A closed
 /// pipe is success, said nothing about; any other failure is reported on standard error, exit 1.
-#[must_use]
 pub fn stdout_exit(err: &Error) -> ExitCode {
     if let Error::Io { source, .. } = err {
         if is_reader_gone(source) {
