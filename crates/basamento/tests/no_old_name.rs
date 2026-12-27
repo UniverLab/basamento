@@ -51,7 +51,12 @@ fn offenders() -> Vec<String> {
         if contains_ignoring_case(path.as_bytes(), needle) {
             found.push(format!("{path}: in the file name"));
         }
-        let bytes = fs::read(root.join(&path)).unwrap_or_else(|err| panic!("read {path}: {err}"));
+        let full = root.join(&path);
+        // Tracked in the index but deleted from the working tree: no content is left to check.
+        if !full.is_file() {
+            continue;
+        }
+        let bytes = fs::read(&full).unwrap_or_else(|err| panic!("read {path}: {err}"));
         if contains_ignoring_case(&bytes, needle) {
             found.push(format!("{path}: in the content"));
         }

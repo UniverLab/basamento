@@ -253,8 +253,15 @@ enum Command {
         #[arg(long)]
         no_watch: bool,
     },
-    /// Print the agent skill: when to search, how to write a question and how to cite
-    Skill,
+    /// Print the agent skill: how to search, set a collection up and measure it, and cite
+    Skill {
+        /// Also print the reference files (setup, settings and evaluation)
+        #[arg(long)]
+        references: bool,
+        /// Print only the names of the reference files, one per line
+        #[arg(long, conflicts_with = "references")]
+        list: bool,
+    },
 }
 
 /// Where `import` reads from.
@@ -435,7 +442,7 @@ fn run(command: Command) -> Result<ExitCode> {
         } => check_mcp_env(env.as_deref())
             .and_then(|()| serve_stdio(Box::new(CachedLoader::default()), env, !no_watch))
             .map(|()| ExitCode::SUCCESS),
-        Command::Skill => skill::print().map(|()| ExitCode::SUCCESS),
+        Command::Skill { references, list } => skill::print(references, list),
     }
 }
 

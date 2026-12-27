@@ -1,11 +1,11 @@
 ---
-name: basamento-search
-description: Search the user's own folders with basamento, by words and by meaning, and cite the passages in the answer.
+name: basamento
+description: Search the user's own folders with basamento, by words and by meaning, and cite the passages in the answer; also set a collection up and measure which recipe answers its questions best.
 ---
 
-# Search the user's folders with basamento
+# Search and measure the user's folders with basamento
 
-basamento turns folders into collections that can be searched. Use it when the answer may be in the user's own files: their notes, papers or documents.
+basamento turns folders into collections that can be searched. Use it when the answer may be in the user's own files: their notes, papers or documents. It can also help the user set a collection up and choose the recipe that answers their questions best.
 
 ## When to search
 
@@ -48,6 +48,24 @@ basamento turns folders into collections that can be searched. Use it when the a
 - Say which statements come from the search and which come from your own knowledge. Do not present your own knowledge as the user's notes.
 - When nothing relevant is found, say so and name the collections and words you searched. Do not fill the gap.
 - When two passages disagree, cite both and say that they disagree; do not choose one silently.
+
+## Set up and measure
+
+Use this path when the user wants a new collection, or asks which settings find their answers best. The full details are in the reference files, all printed by `basamento skill --references`:
+
+- `setup.md`: `basamento init` in the folder, `basamento sync`, `sync --dry-run`, and what needs the user's consent.
+- `settings.md`: each piece that can be swapped, its key, its default and what a change costs.
+- `evaluate.md`: writing `eval/qa.jsonl`, the `[eval.matrix]` table, `eval --matrix`, how to read its table, `--write`, and `eval --failures`.
+
+The steps, in order:
+
+1. Start the collection with `basamento init`, then run `basamento sync`. Look at `basamento status` if the output is unclear.
+2. Ask the user for real questions, with the file and the heading or page where each answer is. Write them to `eval/qa.jsonl`, and check each annotation against the file yourself. Aim for at least 30 questions: below that the table is called weak. Set some aside as `eval/holdout.jsonl`, to confirm the choice; never tune on them.
+3. Run `basamento eval` to get a baseline, then `basamento eval --failures` to see which misses are search failures and which are wrong annotations. Fix the annotations first.
+4. Change one or two axes at a time, in `[chunk]`, `[embed]`, `[retrieve]` or `[parse]`, and measure again. Every chunking and embedding combination is built from the files, so each change costs a re-split or a re-embed; a matrix over many axes costs much more.
+5. Compare the candidates with `[eval.matrix]` and `basamento eval --matrix`. Read the table as `evaluate.md` says: `tied` rows are not better; the winner is named by the rule there. Use `--write` only when the user agrees with the winner. Confirm the choice on the holdout with `basamento eval --set eval/holdout.jsonl`.
+
+Ask the user before anything that downloads a model, sends text to a remote service, or runs a command the collection reads files with. This covers the first `sync` (it downloads the embedding model), a `second pass` (a cross-encoder model), a remote `[embed]` provider, and every `--yes`. Pass `--yes` only after the user says yes. Times depend on the machine; say so when you report them.
 
 ## Through MCP
 
