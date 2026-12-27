@@ -3,11 +3,14 @@
 //! Each question and passage is read as one input, `<s> question </s> </s> passage </s>`, the
 //! layout of the XLM-RoBERTa models. The special token ids come from the loaded tokenizer, never
 //! from constants. The question is cut to [`QUESTION_MAX`] tokens and the passage to what is
-//! left of [`MAX_TOKENS`]. Runs are sequential and single-threaded and use a fixed batch, so the
-//! same question gives the same scores on every run.
+//! left of [`MAX_TOKENS`]. Runs are sequential and the session uses up to 8 intra-op threads (see
+//! `intra_threads`), and they use a fixed batch, so the same question gives the same scores up to
+//! last-bit float differences.
 
+use std::num::NonZeroUsize;
 use std::path::Path;
 use std::sync::Mutex;
+use std::thread;
 
 use ort::session::Session;
 use ort::value::Tensor;
@@ -96,6 +99,14 @@ pub fn batch_layout(pairs: &[Pair], pad: u32) -> BatchLayout {
     }
 }
 
+/// The most intra-op threads the reranker's session uses.
+const MAX_INTRA_THREADS: usize = 8;
+
+/// Intra-op threads for the reranker: the parallelism capped at 8, or 1 when it cannot be read.
+fn intra_threads(parallelism: std::io::Result<NonZeroUsize>) -> usize {
+    parallelism.map_or(1, |n| n.get().min(MAX_INTRA_THREADS))
+}
+
 /// The cross-encoder with its tokenizer.
 pub struct CrossEncoder {
     session: Mutex<Session>,
@@ -108,7 +119,8 @@ impl CrossEncoder {
     /// Loads the model and tokenizer files. ONNX Runtime must already be loaded.
     pub fn new(model: &Path, tokenizer: &Path) -> Result<Self> {
         let builder = Session::builder().map_err(load_err)?;
-        let mut builder = builder.with_intra_threads(1).map_err(load_err)?;
+        let threads = intra_threads(thread::available_parallelism());
+        let mut builder = builder.with_intra_threads(threads).map_err(load_err)?;
         let session = builder.commit_from_file(model).map_err(load_err)?;
         let token_type_ids = session
             .inputs()
@@ -316,6 +328,24 @@ mod tests {
         let scores = first_column(&[0.5, 9.0, -1.0, 9.0], 2).unwrap();
         assert_eq!(scores, vec![0.5, -1.0]);
         assert!(first_column(&[], 0).unwrap().is_empty());
+    }
+
+    fn parallelism(n: usize) -> NonZeroUsize {
+        NonZeroUsize::new(n).unwrap_or(NonZeroUsize::MIN)
+    }
+
+    #[test]
+    fn intra_threads_is_one_when_parallelism_cannot_be_read() {
+        let unknown = Err(std::io::Error::other("no parallelism"));
+        assert_eq!(intra_threads(unknown), 1);
+    }
+
+    #[test]
+    fn intra_threads_follows_parallelism_up_to_eight() {
+        assert_eq!(intra_threads(Ok(parallelism(1))), 1);
+        assert_eq!(intra_threads(Ok(parallelism(4))), 4);
+        assert_eq!(intra_threads(Ok(parallelism(8))), 8);
+        assert_eq!(intra_threads(Ok(parallelism(12))), 8);
     }
 
     #[test]
