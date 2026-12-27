@@ -34,6 +34,7 @@ use basamento_core::{
     collection_root, collections, error_json, multi, problem_error_json, to_json, Error,
     InitOutcome, Mode, Result,
 };
+mod banner;
 mod compare_cmd;
 mod listing;
 mod matrix_cmd;
@@ -309,6 +310,9 @@ fn main() -> ExitCode {
             "warning: cannot find the program that reads PDFs: {problem}"
         ));
     }
+    if std::env::args_os().len() == 1 {
+        banner::before_help();
+    }
     let cli = Cli::parse();
     let json = matches!(
         cli.command,
@@ -480,6 +484,7 @@ fn cmd_init(path: Option<PathBuf>, name: Option<&str>) -> Result<()> {
             root.display()
         ),
     };
+    banner::for_init()?;
     out_line(text)
 }
 

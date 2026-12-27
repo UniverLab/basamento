@@ -28,6 +28,12 @@ ael.Component("cli") {
     statement = "The basamento binary: parses arguments and prints. Nothing in the library depends on it."
 }
 
+ael.Component("banner") {
+    parent = ref.component("cli")
+    title = "Startup banner"
+    statement = "Prints the banner for init and for a run with no arguments, on a terminal only. The library never depends on it."
+}
+
 ael.Component("text") {
     parent = ref.component("basamento")
     title = "Splitting and fusing"
@@ -124,6 +130,10 @@ ael.Component("errors") {
 
 impl.Bind(ref.component("cli")) {
     owns = [impl.glob("crates/basamento/src/**")]
+}
+
+impl.Bind(ref.component("banner")) {
+    owns = [impl.glob("crates/basamento/src/banner.rs")]
 }
 
 impl.Bind(ref.component("basamento")) {
