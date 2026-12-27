@@ -13,6 +13,8 @@ You can also give a folder: `basamento init my-notes` (default: the current fold
 
 This writes `basamento.toml` (the settings, with their defaults) and a `.basamento/` folder for the index. `.basamento/` has its own ignore file, so git will not commit the index by accident. Running `init` in a folder that already has a `basamento.toml` changes nothing in the folder, but still registers it if it is not registered yet.
 
+On a terminal, `init` prints the Basamento banner before its message: the large lettering when the terminal is at least 93 columns wide, the compact one otherwise. When the output is piped or redirected, there is no banner, and the message is the only output.
+
 `init` also gives the collection a name and registers it for you, so you can search it from any folder (see [Collections](#collections)). The name comes from the folder's name: lowercased, with each character other than a letter, digit, `-` or `_` turned into `-`, and the ends trimmed (a folder with no usable characters is named `collection`). Choose another with `--name` when you register the folder:
 
 ```sh
