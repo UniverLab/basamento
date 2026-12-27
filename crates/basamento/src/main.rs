@@ -46,7 +46,7 @@ use listing::{print_collections, print_freshness, print_hits};
 #[command(
     name = "basamento",
     version,
-    about = "Search your own folders by words, from the terminal or from an agent."
+    about = "A declarative RAG engine whose recipes you compare with your own questions, from the terminal or from an agent."
 )]
 struct Cli {
     #[command(subcommand)]

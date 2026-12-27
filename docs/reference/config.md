@@ -241,6 +241,7 @@ index = "exact"             # optional: exact (default) or hnsw
 - A folder keeps a random id in `.basamento/collection.id`, and the store keeps the same id. A different folder that uses the same collection key is refused: give it its own `collection`.
 - `status` shows the connection, the version of the `vector` extension and the size of this collection's rows in the tables, without indexes. Other collections of the same schema are not counted.
 - `status` runs the same checks on the Postgres store as on the SQLite index, and before the first sync it says there is no index yet. The time of the last sync is not tracked for Postgres yet, so `status` shows `never`.
+- It was run against a local Postgres 17 server, not a managed cloud service.
 
 ## Qdrant
 
@@ -262,6 +263,7 @@ api_key_env = "BASAMENTO_QDRANT_KEY"         # optional: the variable that holds
 - Replacing a file writes its new passages first, then its file marker, then removes the old passages. A search never returns old and new passages together, and an interrupted replacement is finished by the next `sync`.
 - Qdrant has no lock: only one machine may `sync` a collection at a time. The local lock covers one machine only.
 - `status` shows the connection, the server version and the number of passages.
+- It was run against a local Qdrant 1.12.4 server, not a managed cloud service.
 
 ## Cloud sources
 

@@ -1,6 +1,6 @@
 [package]
 name = "basamento"
-description = "Turn a folder of notes into a searchable collection, from the terminal or from an agent."
+description = "A declarative RAG engine whose recipes you compare with your own questions, from the terminal or from an agent."
 version.workspace = true
 edition.workspace = true
 license.workspace = true

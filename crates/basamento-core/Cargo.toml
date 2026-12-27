@@ -1,6 +1,6 @@
 [package]
 name = "basamento-core"
-description = "The Basamento engine, a declarative RAG engine: turns a folder of notes into a searchable collection, for any program that links it."
+description = "The Basamento engine: a declarative RAG engine whose recipes you compare with your own questions, for any program that links it."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
