@@ -71,6 +71,8 @@ pub struct ModeScore {
     pub p50_ms: Option<f64>,
     /// 95th percentile time per query, in milliseconds.
     pub p95_ms: Option<f64>,
+    /// The mode whose results the second pass read; only on the `reranked` row.
+    pub base_mode: Option<String>,
 }
 
 /// A question that hybrid search did not answer in full.
@@ -313,9 +315,15 @@ struct Row {
     reranked: bool,
 }
 
-/// The rows of the report: the three modes, and with a second pass one more, hybrid search
-/// with its results read again.
-fn rows(reranked: bool) -> Vec<Row> {
+/// The mode the configuration searches with: its `[retrieve] mode`, `hybrid` when it names none.
+#[must_use]
+pub fn configured_mode(retrieve: &config::Retrieve) -> Mode {
+    retrieve.mode.parse::<Mode>().unwrap_or(Mode::Hybrid)
+}
+
+/// The rows of the report: the three modes, and with a second pass one more, the search of
+/// `base` with its results read again.
+fn rows(base: Option<Mode>) -> Vec<Row> {
     let mut rows: Vec<Row> = MODES
         .iter()
         .map(|&mode| Row {
@@ -323,9 +331,9 @@ fn rows(reranked: bool) -> Vec<Row> {
             reranked: false,
         })
         .collect();
-    if reranked {
+    if let Some(mode) = base {
         rows.push(Row {
-            mode: Mode::Hybrid,
+            mode,
             reranked: true,
         });
     }
@@ -383,6 +391,7 @@ impl Sums {
             ndcg: divide(self.ndcg),
             p50_ms,
             p95_ms,
+            base_mode: row.reranked.then(|| row.mode.name().to_owned()),
         }
     }
 }
@@ -414,7 +423,8 @@ pub fn run(root: &Path, qa: &str, k: usize, embedder: &mut dyn Embedder) -> Resu
 }
 
 /// Like [`run`], against the index of the environment `env`. With `reranker` set, one more row,
-/// `reranked`, reads the hybrid results again with it, and the query times are reported.
+/// `reranked`, reads the results of the configured mode again with it, and the query times are
+/// reported.
 pub fn run_in(
     root: &Path,
     env: Option<&str>,
@@ -483,7 +493,10 @@ pub fn score(
             &own
         }
     };
-    let rows = rows(reranker.is_some());
+    let base = reranker
+        .is_some()
+        .then(|| configured_mode(&config.retrieve));
+    let rows = rows(base);
     let primary = primary_index(&rows, &primary_name(&config.retrieve, reranker.is_some()));
     let mut sums = vec![Sums::default(); rows.len()];
     let mut failures = Vec::new();
@@ -602,6 +615,9 @@ pub fn render(report: &Report, show_failures: bool) -> String {
         if let (Some(p50), Some(p95)) = (mode.p50_ms, mode.p95_ms) {
             out.push_str(&format!(" query p50 {p50:.1} ms p95 {p95:.1} ms"));
         }
+        if let Some(base) = &mode.base_mode {
+            out.push_str(&format!(" over {base}"));
+        }
         out.push('\n');
     }
     if show_failures {
@@ -635,6 +651,9 @@ pub fn to_json(report: &Report) -> Value {
             if let (Some(p50), Some(p95), Some(object)) = (mode.p50_ms, mode.p95_ms, row.as_object_mut()) {
                 object.insert("p50_ms".to_owned(), json!(p50));
                 object.insert("p95_ms".to_owned(), json!(p95));
+            }
+            if let (Some(base), Some(object)) = (&mode.base_mode, row.as_object_mut()) {
+                object.insert("base_mode".to_owned(), json!(base));
             }
             row
         })

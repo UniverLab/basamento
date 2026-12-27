@@ -19,7 +19,7 @@ use toml::Value;
 use crate::commands_consent;
 use crate::config::{self, chunking_text, Config, Embed, Retrieve, CONFIG_FILE};
 use crate::consent::{self, Estimate};
-use crate::contract::{Mode, Store};
+use crate::contract::Store;
 use crate::embed::{self, remote, Embedder};
 use crate::error::{Error, Result};
 use crate::eval::{self, Question};
@@ -314,7 +314,7 @@ fn time_queries(
     embedder: &mut dyn Embedder,
     reranker: Option<&dyn Reranker>,
 ) -> Result<Vec<f64>> {
-    let mode = config.retrieve.mode.parse::<Mode>().unwrap_or(Mode::Hybrid);
+    let mode = eval::configured_mode(&config.retrieve);
     let mut times = Vec::new();
     for question in questions {
         let filter = question_filter(question)?;

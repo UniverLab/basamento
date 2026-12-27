@@ -6,6 +6,8 @@ use std::path::{Path, PathBuf};
 use basamento_core::embed::fake::FakeEmbedder;
 use basamento_core::eval::{self, QA_FILE};
 use basamento_core::index::index_path;
+use basamento_core::rerank::fake::FakeReranker;
+use basamento_core::rerank::MODEL_NAME;
 use basamento_core::{sync_with, Error};
 use tempfile::TempDir;
 
@@ -227,4 +229,99 @@ fn the_json_document_carries_the_same_counts() {
     assert_eq!(value["answered"], 9);
     assert_eq!(value["not_in_index"], 1);
     assert_eq!(value["modes"][2]["name"], "hybrid");
+}
+
+/// A temporary synced copy whose `basamento.toml` names a search mode and the second pass.
+#[cfg(test)]
+fn synced_with_rerank(mode: &str) -> TempDir {
+    let dir = synced();
+    let path = dir.path().join("basamento.toml");
+    let mut text = fs::read_to_string(&path).expect("config");
+    text.push_str(&format!(
+        "\n[retrieve]\nmode = \"{mode}\"\nrerank = \"{MODEL_NAME}\"\n"
+    ));
+    fs::write(&path, text).expect("config");
+    dir
+}
+
+#[test]
+fn the_reranked_row_reads_the_configured_mode() {
+    let mut read = Vec::new();
+    for mode in ["words", "meaning"] {
+        let dir = synced_with_rerank(mode);
+        let reranker = FakeReranker::new();
+        let report = eval::run_in(
+            dir.path(),
+            None,
+            &qa_text(dir.path()),
+            5,
+            &mut FakeEmbedder::new(),
+            Some(&reranker),
+        )
+        .expect("eval");
+        let row = report.modes.last().expect("a reranked row");
+        assert_eq!(row.name, "reranked");
+        assert_eq!(row.base_mode.as_deref(), Some(mode));
+        read.push(reranker.seen());
+    }
+    assert_ne!(
+        read[0], read[1],
+        "words and meaning must hand the second pass different passages"
+    );
+}
+
+#[test]
+fn the_unreranked_rows_do_not_change() {
+    let dir = synced_with_rerank("words");
+    let qa = qa_text(dir.path());
+    let without = eval::run(dir.path(), &qa, 5, &mut FakeEmbedder::new()).expect("run");
+    let reranker = FakeReranker::new();
+    let with = eval::run_in(
+        dir.path(),
+        None,
+        &qa,
+        5,
+        &mut FakeEmbedder::new(),
+        Some(&reranker),
+    )
+    .expect("run_in");
+    assert_eq!(without.modes.len(), 3);
+    assert_eq!(with.modes[..3], without.modes[..]);
+    assert_eq!(with.hybrid_recall(), without.hybrid_recall());
+    assert_eq!(with.failures, without.failures);
+}
+
+#[test]
+fn base_mode_is_on_the_reranked_row_only() {
+    let dir = synced_with_rerank("words");
+    let reranker = FakeReranker::new();
+    let report = eval::run_in(
+        dir.path(),
+        None,
+        &qa_text(dir.path()),
+        5,
+        &mut FakeEmbedder::new(),
+        Some(&reranker),
+    )
+    .expect("eval");
+
+    let value = eval::to_json(&report);
+    let rows = value["modes"].as_array().expect("rows");
+    assert_eq!(rows.len(), 4);
+    for row in &rows[..3] {
+        assert!(row.get("base_mode").is_none(), "{row}");
+    }
+    assert_eq!(rows[3]["base_mode"], "words");
+
+    let text = eval::render(&report, false);
+    let line = |name: &str| {
+        text.lines()
+            .find(|line| line.starts_with(name))
+            .expect("a row line")
+            .to_owned()
+    };
+    assert!(line("reranked").ends_with(" over words"), "{text}");
+    for name in ["words", "meaning", "hybrid"] {
+        assert!(!line(name).contains(" over "), "{text}");
+    }
 }
