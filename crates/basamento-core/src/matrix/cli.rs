@@ -103,7 +103,8 @@ pub fn write_winner(root: &Path, outcome: &Outcome) -> Result<Option<String>> {
     };
     super::write::write_winner(&root.join(config::CONFIG_FILE), &row.settings)?;
     config::load(root)?;
-    Ok(Some(row.label.clone()))
+    // The row's label also names the PDF reader it read with, which is not written.
+    Ok(Some(super::grid::label(&row.settings)))
 }
 
 /// The table or the JSON document of `outcome`, as the command prints it.
