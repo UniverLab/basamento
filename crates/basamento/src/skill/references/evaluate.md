@@ -72,7 +72,7 @@ Each combination is built in a temporary index under `.basamento/matrix/`. The c
 
 - The table is ordered by nDCG@k, then recall@k.
 - `tied` means the row's nDCG@k cannot be told apart from the first row (a paired bootstrap over the questions, 95 %, fixed seed). A tied row is not better.
-- The winner is the tied row with the lowest median query time, rounded to 10 ms; then the smallest index.
+- The winner is the first row in table order among the tied rows whose median query time is at most twice the fastest tied median. A copied row never wins, and a row without a measured time neither sets the reference nor wins while a measured tied row exists; with no measured tied row the first tied row wins.
 - With fewer than 30 questions the table says the comparison is weak.
 - Query times depend on the machine. Compare times only from one machine, and say so when you report them.
 - Recall is the share of expected sources found in the first k results. MRR is the mean of 1 divided by the rank of the first relevant result. nDCG rewards relevant results that rank higher.

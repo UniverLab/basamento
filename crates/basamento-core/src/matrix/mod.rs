@@ -43,6 +43,8 @@ pub const LIMIT: usize = 64;
 pub const WEAK_BELOW: usize = 30;
 /// Measured runs of each question, after one warm-up run.
 const TIMED_RUNS: usize = 3;
+/// How much slower than the fastest tied row the winner may be and still win on quality.
+const MAX_SLOWDOWN: f64 = 2.0;
 
 /// What the matrix will do, worked out before it starts.
 #[derive(Debug, Clone)]
@@ -462,24 +464,31 @@ fn per_question(records: &[record::Record], label: &str) -> Option<Vec<f64>> {
         .map(|done| done.per_question.clone())
 }
 
-/// Among the rows tied with the first, and measured rather than copied: the lowest median time
-/// rounded to 10 ms, then the smallest index, then the first in order.
+/// Among the tied rows, and measured rather than copied: the first row in table order whose
+/// median query time is at most twice the fastest tied median. A row without a measured time
+/// never wins while a measured tied row exists; with no measured tied row, the first tied row
+/// in table order wins. A copied row never wins.
 fn winner_of(rows: &[Row]) -> Option<usize> {
-    rows.iter()
-        .enumerate()
-        .filter(|(_, row)| row.tied && row.same_as.is_none())
-        .min_by(|(i, a), (j, b)| {
-            rounded(a.p50_ms)
-                .total_cmp(&rounded(b.p50_ms))
-                .then(a.index_bytes.cmp(&b.index_bytes))
-                .then(i.cmp(j))
-        })
-        .map(|(index, _)| index)
-}
-
-/// A median in milliseconds rounded to the nearest 10 ms; a missing one sorts last.
-fn rounded(p50: Option<f64>) -> f64 {
-    p50.map_or(f64::INFINITY, |ms| (ms / 10.0).round())
+    let reference = rows
+        .iter()
+        .filter(|row| row.tied && row.same_as.is_none())
+        .filter_map(|row| row.p50_ms)
+        .reduce(f64::min);
+    let Some(reference) = reference else {
+        return rows
+            .iter()
+            .enumerate()
+            .find(|(_, row)| row.tied && row.same_as.is_none())
+            .map(|(index, _)| index);
+    };
+    rows.iter().enumerate().find_map(|(index, row)| {
+        (row.tied
+            && row.same_as.is_none()
+            && row
+                .p50_ms
+                .is_some_and(|p50| p50 <= MAX_SLOWDOWN * reference))
+        .then_some(index)
+    })
 }
 
 /// Asks before a matrix sends text to a remote host, with the estimated tokens and cost.
@@ -560,7 +569,7 @@ fn io(path: &Path, source: std::io::Error) -> Error {
 mod tests {
     use super::*;
 
-    fn row(ndcg: f64, tied: bool, p50: f64, index_bytes: u64) -> Row {
+    fn row(ndcg: f64, tied: bool, p50: Option<f64>) -> Row {
         Row {
             settings: Vec::new(),
             label: String::new(),
@@ -569,31 +578,48 @@ mod tests {
             ndcg,
             interval: (0.0, 0.0),
             tied,
-            p50_ms: Some(p50),
-            p95_ms: Some(p50),
+            p50_ms: p50,
+            p95_ms: p50,
             passages: 0,
-            index_bytes,
+            index_bytes: 0,
             same_as: None,
         }
     }
 
     #[test]
-    fn the_winner_is_the_fastest_tied_row_not_the_first() {
-        let rows = [
-            row(0.9, true, 104.0, 10),
-            row(0.85, false, 10.0, 1),
-            row(0.8, true, 101.0, 5),
-            row(0.7, true, 101.0, 3),
-        ];
-        // Row 1 is the fastest but not tied, so it cannot win. Rows 0, 2 and 3 are tied and all
-        // round to 10 ms, so the smallest index decides: row 3.
-        assert_eq!(winner_of(&rows), Some(3));
+    fn a_slightly_slower_better_row_wins() {
+        let rows = [row(0.9, true, Some(1.5)), row(0.8, true, Some(1.0))];
+        assert_eq!(winner_of(&rows), Some(0));
     }
 
     #[test]
-    fn a_time_rounded_to_ten_milliseconds_is_one_time() {
-        assert_eq!(rounded(Some(104.9)), rounded(Some(100.1)));
-        assert_ne!(rounded(Some(104.9)), rounded(Some(115.0)));
-        assert_eq!(rounded(None), f64::INFINITY);
+    fn a_row_more_than_twice_as_slow_loses() {
+        let rows = [row(0.9, true, Some(2.1)), row(0.8, true, Some(1.0))];
+        assert_eq!(winner_of(&rows), Some(1));
+    }
+
+    #[test]
+    fn exactly_twice_the_reference_still_wins() {
+        let rows = [row(0.9, true, Some(2.0)), row(0.8, true, Some(1.0))];
+        assert_eq!(winner_of(&rows), Some(0));
+    }
+
+    #[test]
+    fn a_copied_row_never_wins_and_an_untimed_row_does_not_set_the_reference() {
+        let mut copied = row(0.9, true, Some(1.0));
+        copied.same_as = Some("other".to_owned());
+        let rows = [
+            copied,
+            row(0.8, true, None),
+            row(0.7, true, Some(2.0)),
+            row(0.6, false, Some(0.1)),
+        ];
+        assert_eq!(winner_of(&rows), Some(2));
+    }
+
+    #[test]
+    fn with_no_measured_tied_row_the_first_tied_row_wins() {
+        let rows = [row(0.9, true, None), row(0.8, true, None)];
+        assert_eq!(winner_of(&rows), Some(0));
     }
 }

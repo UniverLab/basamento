@@ -33,14 +33,14 @@ A recipe is one set of pieces. You list the values to try under `[eval.matrix]` 
 ```text
     settings                                                                 R@5      MRR   nDCG@5  tied    p50 ms    p95 ms  passages index bytes
     chunk.strategy=markdown retrieve.mode=hybrid parse.pdf=pdf-extract     0.844    0.660    0.706   yes       1.7       2.1        89     2039808
-    chunk.strategy=markdown retrieve.mode=meaning parse.pdf=pdf-extract    0.875    0.636    0.697   yes       1.5       1.6        89     2039808
-*   chunk.strategy=fixed retrieve.mode=hybrid parse.pdf=pdf-extract        0.812    0.646    0.688   yes       1.5       1.8        59     1986560
+*   chunk.strategy=markdown retrieve.mode=meaning parse.pdf=pdf-extract    0.875    0.636    0.697   yes       1.5       1.6        89     2039808
+    chunk.strategy=fixed retrieve.mode=hybrid parse.pdf=pdf-extract        0.812    0.646    0.688   yes       1.5       1.8        59     1986560
     chunk.strategy=markdown retrieve.mode=words parse.pdf=pdf-extract      0.844    0.620    0.675   yes       0.8       1.1        89     2039808
     chunk.strategy=fixed retrieve.mode=meaning parse.pdf=pdf-extract       0.812    0.575    0.634   yes       1.3       1.6        59     1986560
     chunk.strategy=fixed retrieve.mode=words parse.pdf=pdf-extract         0.812    0.536    0.606    no       0.9       1.0        59     1986560
 ```
 
-`tied` means the data cannot tell that row apart from the first one. The winner (`*`) is, among the tied rows, the one with the lowest median query time rounded to 10 ms, and then the smallest index; rows that are equal on both keep the table's order. With so few questions and pages most rows tie, so run it on your own documents and questions, since query times also depend on the machine.
+`tied` means the data cannot tell that row apart from the first one. The winner (`*`) is the first row in table order among the tied rows whose median query time is at most twice the fastest tied median. A copied row never wins, and a row without a measured time never wins while a measured tied row exists (with no measured tied time the first tied row wins); rows keep the table's order. With so few questions and pages most rows tie, so run it on your own documents and questions, since query times also depend on the machine.
 
 ## Use it in seven steps
 
