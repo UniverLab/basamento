@@ -8,7 +8,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use crate::cache::{self, Cache, Lookup, VECTOR};
 use crate::chunk::{self};
@@ -44,6 +44,10 @@ pub const PARSE_VERSION_PDF_KEY: &str = "parse_version_pdf";
 
 /// Index key of the text parser version the index was built with (see [`crate::parse::PARSE_VERSION_TEXT`]).
 pub const PARSE_VERSION_TEXT_KEY: &str = "parse_version_text";
+
+/// Index key of the last sync, as seconds since 1970-01-01 UTC. `status` reads it from the
+/// store itself, so a shared collection knows its last sync without a local index file.
+pub const LAST_SYNC_KEY: &str = "last_sync_secs";
 
 /// How long a sync waits for another sync of the same collection to finish. A watcher
 /// holds this lock only while it updates, so a manual sync waits out a short update.
@@ -484,6 +488,11 @@ pub fn sync_stages(
     io.store.meta_set(PARSE_COMMANDS_KEY, &state)?;
     io.store.meta_set(PARSE_VERSION_PDF_KEY, &pdf_version)?;
     io.store.meta_set(PARSE_VERSION_TEXT_KEY, &text_version)?;
+    let now_secs = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|since| since.as_secs())
+        .unwrap_or(0);
+    io.store.meta_set(LAST_SYNC_KEY, &now_secs.to_string())?;
     Ok(SyncReport {
         files_read: totals.indexed,
         passages: io.store.counts()?.passages,

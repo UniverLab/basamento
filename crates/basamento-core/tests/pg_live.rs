@@ -318,3 +318,58 @@ fn a_postgres_collection_before_its_first_sync_is_out_of_date_not_broken() -> Te
     assert!(!index_file(&state_dir(folder.path(), None)).exists());
     Ok(())
 }
+
+#[test]
+fn a_sync_names_postgres_and_status_shows_when_it_ran() -> TestResult {
+    let schema = Schema::new("wording");
+    let folder = shared_folder(&schema.0)?;
+    let root = folder.path();
+    let mut embedder = FakeEmbedder::new();
+    let synced = {
+        let _turn = PREPARE
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        sync_with(root, &mut embedder, &mut |_| {})?
+    };
+    assert!(synced.passages > 0, "two notes synced: {synced:?}");
+    let store = open(&schema, "e2e")?;
+    let location = store.location();
+    assert!(
+        location.starts_with("Postgres "),
+        "the sync names Postgres: {location}"
+    );
+    assert!(
+        location.contains(&format!("schema {} collection e2e", schema.0)),
+        "{location}"
+    );
+    assert!(!location.contains(".basamento/index.db"), "{location}");
+    let address: postgres::Config = url()?.parse()?;
+    if let Some(secret) = address.get_password() {
+        assert!(
+            !location.contains(String::from_utf8_lossy(secret).as_ref()),
+            "{location}"
+        );
+    }
+    let line = basamento_core::summary::sync_summary(&synced, &location);
+    assert!(line.contains(&location), "{line}");
+    assert!(!line.contains(".basamento/index.db"), "{line}");
+
+    let home = TempDir::new()?;
+    let status = status_in(root, None, home.path());
+    assert!(
+        matches!(status.verdict(), Verdict::Ready),
+        "a synced Postgres collection is ready"
+    );
+    assert!(status.index_bytes.is_none(), "no local index file");
+    assert!(status.last_sync.is_some(), "the sync recorded its time");
+    assert!(status.passages > 0, "the collection holds passages");
+    let text = status.render();
+    assert!(!text.contains("size: index"), "{text}");
+    assert!(text.contains("size: shared models"), "{text}");
+    assert!(!text.contains("never"), "{text}");
+    assert!(text.contains("last sync: "), "{text}");
+    let document: serde_json::Value = serde_json::from_str(&status.to_json())?;
+    assert_eq!(document["index_bytes"], serde_json::Value::Null);
+    assert!(document["last_sync"].is_u64(), "{}", status.to_json());
+    Ok(())
+}

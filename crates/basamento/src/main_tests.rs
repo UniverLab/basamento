@@ -20,7 +20,7 @@ fn summary_counts_and_lists_skipped_files_on_one_line() {
         rebuilt: false,
         damaged: 0,
     };
-    let line = sync_summary(&report);
+    let line = sync_summary(&report, ".basamento/index.db");
     assert_eq!(line.lines().count(), 1, "summary: {line}");
     assert!(
         line.contains("2 files changed, 0 removed; embedded 3 passages."),
@@ -46,7 +46,7 @@ fn summary_without_skips_is_one_short_line() {
         ..SyncReport::default()
     };
     assert_eq!(
-            sync_summary(&report),
+            sync_summary(&report, ".basamento/index.db"),
             "1 file changed, 0 removed; embedded 1 passage. The index holds 1 passage from 1 file in .basamento/index.db."
         );
 }
@@ -59,7 +59,7 @@ fn a_sync_with_no_changes_says_it_embedded_nothing() {
         ..SyncReport::default()
     };
     assert_eq!(
-            sync_summary(&report),
+            sync_summary(&report, ".basamento/index.db"),
             "No file changed since the last sync, so nothing was embedded. The index holds 12 passages in .basamento/index.db."
         );
 }
@@ -126,5 +126,5 @@ fn summary_lists_skips_with_a_plural_count() {
         skipped: vec![("a.md".to_owned(), "empty".to_owned())],
         ..SyncReport::default()
     };
-    assert!(sync_summary(&report).ends_with("Skipped 1 file: a.md (empty)."));
+    assert!(sync_summary(&report, ".basamento/index.db").ends_with("Skipped 1 file: a.md (empty)."));
 }

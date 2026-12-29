@@ -211,9 +211,10 @@ pub fn sync_in(
     let embed = basamento_core::config::load_env(&folder, env)?.embed;
     let embedder = source.embedder(&folder, env, &embed, progress)?;
     let report = basamento_core::sync::sync_with_in(&folder, env, embedder, progress)?;
+    let store = pipeline::open_collection_store(&folder, env)?;
     Ok(json!({
         "collection": name,
-        "summary": sync_summary(&report),
+        "summary": sync_summary(&report, &store.location()),
         "files_read": report.files_read,
         "changed": report.changed,
         "removed": report.removed,

@@ -115,6 +115,10 @@ impl QdrantStore {
 }
 
 impl Store for QdrantStore {
+    fn location(&self) -> String {
+        format!("Qdrant {} collection {}", self.shown, self.collection)
+    }
+
     fn report(&self) -> Result<Vec<(String, String)>> {
         let (_, root) = self.transport.send(
             Verb::Get,

@@ -31,7 +31,7 @@ basamento sync
 
 `sync` registers the collection too, if it is not registered yet (for example after you deleted its entry in the list). It says so on the first line when it does.
 
-The collection reads the `.md`, `.txt` and `.pdf` files under its folder and keeps their passages in `.basamento/index.db`. Only what changed is read again:
+The collection reads the `.md`, `.txt` and `.pdf` files under its folder and keeps their passages in `.basamento/index.db`, or in the Postgres or Qdrant store `[store]` names (see [Postgres](config.md#postgres) and [Qdrant](config.md#qdrant)). Only what changed is read again:
 
 - A file is read again when its size or modification time changed. If its content is the same after all, nothing else happens.
 - After an update that fixes the parser, the next `sync` reads the files again even when nothing changed. Passages whose text is unchanged keep their vectors.
@@ -42,7 +42,7 @@ The collection reads the `.md`, `.txt` and `.pdf` files under its folder and kee
 - `.ragignore` at the collection root excludes files. It uses the same syntax as `.gitignore`, for example `drafts/` or `*.private.md`. A file that you add to it leaves the index on the next `sync`.
 - Files that git ignores are indexed unless `basamento.toml` sets `respect_gitignore = true` in `[source]`.
 
-`sync` ends with one line: how many files changed and were removed, how many passages were embedded, what the index holds, and which files were skipped and why.
+`sync` ends with one line: how many files changed and were removed, how many passages were embedded, what the store holds and where it lives (the local index file, or the Postgres schema and collection, or the Qdrant server and collection), and which files were skipped and why.
 
 After an update of `basamento`, an index made by the older version is upgraded in place the first time it is used, and your collection keeps answering. If it cannot be upgraded, the command says so, and the next `sync` builds the index again from the folder; nothing in the folder is changed. An index made by a newer version of `basamento` is never changed: each command that needs it stops and asks you to update `basamento`.
 
@@ -185,7 +185,7 @@ basamento status
 basamento status --json
 ```
 
-The first line says whether the collection is `ready`, `out of date` or `broken`. A healthy collection fits on that line and a few more: the counts, the model and whether it is downloaded, the size of the index and of the shared models, and the time of the last sync (`never` before the first one). When something is wrong, the lines below it list each problem, with the command that fixes it on the line after:
+The first line says whether the collection is `ready`, `out of date` or `broken`. A healthy collection fits on that line and a few more: the counts, the model and whether it is downloaded, the size of the index and of the shared models, and the time of the last sync (`never` before the first one). A Postgres or Qdrant collection has no local index file, so its size line names only the shared models, and its last-sync time is the one the store recorded; a store that holds passages synced before this version recorded the time leaves the line out rather than saying `never`. When something is wrong, the lines below it list each problem, with the command that fixes it on the line after:
 
 ```
 out of date: 2 files changed, added or removed since the last sync.

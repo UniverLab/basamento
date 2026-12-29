@@ -4,7 +4,7 @@
 use std::cmp::Reverse;
 use std::fs;
 use std::path::Path;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde_json::{json, Value};
 
@@ -19,7 +19,7 @@ use crate::init::state_dir;
 use crate::migrate::Layout;
 use crate::parse::{PARSE_VERSION_PDF, PARSE_VERSION_TEXT};
 use crate::pipeline::{self, DEFAULT_MODEL};
-use crate::sync::{PARSE_VERSION_PDF_KEY, PARSE_VERSION_TEXT_KEY};
+use crate::sync::{LAST_SYNC_KEY, PARSE_VERSION_PDF_KEY, PARSE_VERSION_TEXT_KEY};
 
 /// Version of the `--json` document.
 pub const JSON_VERSION: u32 = 1;
@@ -92,8 +92,8 @@ pub struct Report {
     pub model: String,
     /// Whether both model files are present in the Basamento home.
     pub downloaded: bool,
-    /// Size of the index file, in bytes.
-    pub index_bytes: u64,
+    /// Size of the index file, in bytes. `None` for a server store, which has no local file.
+    pub index_bytes: Option<u64>,
     /// Size of the model files in the Basamento home, in bytes.
     pub models_bytes: u64,
     /// When the index file was last written: the last sync.
@@ -187,20 +187,15 @@ impl Report {
         } else {
             "not downloaded"
         };
-        let last_sync = self.last_sync.map_or_else(|| "never".to_owned(), utc_text);
         let mut lines = vec![
             format!(
                 "files: {}, passages: {}, pending: {}",
                 self.files, self.passages, self.pending
             ),
             format!("model: {model} ({downloaded})"),
-            format!(
-                "size: index {}, shared models {}",
-                size_text(self.index_bytes),
-                size_text(self.models_bytes)
-            ),
-            format!("last sync: {last_sync}"),
+            self.size_line(),
         ];
+        lines.extend(self.last_sync_line());
         lines.extend(
             self.store
                 .iter()
@@ -225,6 +220,32 @@ impl Report {
             lines.extend(self.empty_files.iter().map(|file| format!("  {file}")));
         }
         lines
+    }
+
+    /// The size line: a server store has no local index file, so only the shared models show.
+    fn size_line(&self) -> String {
+        match self.index_bytes {
+            Some(bytes) => format!(
+                "size: index {}, shared models {}",
+                size_text(bytes),
+                size_text(self.models_bytes)
+            ),
+            None => format!("size: shared models {}", size_text(self.models_bytes)),
+        }
+    }
+
+    /// The last-sync line, if there is one. A server store with no recorded sync omits it,
+    /// so a collection that holds passages never says `never`; the local index keeps
+    /// `never` before its first sync.
+    fn last_sync_line(&self) -> Option<String> {
+        match (self.index_bytes, self.last_sync) {
+            (None, None) => None,
+            (None, Some(time)) => Some(format!("last sync: {}", utc_text(time))),
+            (Some(_), last) => Some(format!(
+                "last sync: {}",
+                last.map_or_else(|| "never".to_owned(), utc_text)
+            )),
+        }
     }
 }
 
@@ -267,6 +288,18 @@ pub fn status_in(root: &Path, env: Option<&str>, home: &Path) -> Report {
     report
 }
 
+/// When the store recorded a sync (see [`LAST_SYNC_KEY`]): never from a local file, which
+/// a shared collection does not have. An unreadable or missing value is no sync, not an error.
+fn last_sync_from(store: &dyn Store) -> Result<Option<SystemTime>> {
+    let Some(text) = store.meta_get(LAST_SYNC_KEY)? else {
+        return Ok(None);
+    };
+    let Ok(secs) = text.parse::<u64>() else {
+        return Ok(None);
+    };
+    Ok(Some(UNIX_EPOCH + Duration::from_secs(secs)))
+}
+
 /// The Postgres store `[store]` names: its connection, extension and table size, and the same
 /// content checks the SQLite index gets. Before the first sync the tables do not exist yet.
 fn check_store(root: &Path, env: Option<&str>, config: &Config, report: &mut Report) {
@@ -280,6 +313,7 @@ fn check_store(root: &Path, env: Option<&str>, config: &Config, report: &mut Rep
                 return Ok(());
             }
             report.store = store.report()?;
+            report.last_sync = last_sync_from(store.as_ref())?;
             check_contents(root, config, store.as_ref(), report)
         });
     if let Err(err) = outcome {
@@ -332,12 +366,13 @@ fn check_index(root: &Path, env: Option<&str>, config: &Config, report: &mut Rep
     let state = state_dir(root, env);
     let path = index_file(&state);
     let Ok(meta) = fs::metadata(&path) else {
+        report.index_bytes = Some(0);
         report
             .problems
             .push(problem(Verdict::OutOfDate, "there is no index yet", SYNC));
         return;
     };
-    report.index_bytes = meta.len();
+    report.index_bytes = Some(meta.len());
     report.last_sync = meta.modified().ok();
     let outcome = pipeline::open_read_only(&state)
         .and_then(|index| check_contents(root, config, index.as_ref(), report));
@@ -589,5 +624,58 @@ mod tests {
         report.problems.push(problem(Verdict::Broken, "y", SYNC));
         assert_eq!(report.verdict(), Verdict::Broken);
         assert_eq!(report.exit_code(), 1);
+    }
+
+    #[test]
+    fn a_server_store_omits_the_local_size_and_an_unrecorded_sync() {
+        let report = Report {
+            files: 12,
+            passages: 14_443,
+            model: "model".to_owned(),
+            downloaded: true,
+            ..Report::default()
+        };
+        assert!(report.index_bytes.is_none(), "server stores read only");
+        let text = report.render();
+        assert!(!text.contains("index 0 bytes"), "{text}");
+        assert!(!text.contains("last sync"), "{text}");
+        assert!(!text.contains("never"), "{text}");
+        assert!(text.contains("size: shared models"), "{text}");
+    }
+
+    #[test]
+    fn a_server_store_shows_the_sync_time_it_recorded() {
+        let report = Report {
+            index_bytes: None,
+            last_sync: Some(UNIX_EPOCH + Duration::from_secs(1_700_000_000)),
+            ..Report::default()
+        };
+        let text = report.render();
+        assert!(text.contains("last sync: 2023-11-14 22:13 UTC"), "{text}");
+        assert!(!text.contains("never"), "{text}");
+    }
+
+    #[test]
+    fn unknown_server_values_are_null_in_json_not_missing() {
+        let text = Report::default().to_json();
+        let document: Value = serde_json::from_str(&text).expect("json");
+        assert!(document.get("index_bytes").is_some(), "{text}");
+        assert_eq!(document["index_bytes"], Value::Null, "{text}");
+        assert_eq!(document["last_sync"], Value::Null, "{text}");
+    }
+
+    #[test]
+    fn the_local_index_still_names_its_size_and_never() {
+        let report = Report {
+            index_bytes: Some(512),
+            models_bytes: 8,
+            ..Report::default()
+        };
+        let text = report.render();
+        assert!(
+            text.contains("size: index 512 bytes, shared models 8 bytes"),
+            "{text}"
+        );
+        assert!(text.contains("last sync: never"), "{text}");
     }
 }

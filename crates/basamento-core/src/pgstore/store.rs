@@ -158,6 +158,13 @@ pub(super) fn server_words(err: &postgres::Error) -> String {
 }
 
 impl Store for PgStore {
+    fn location(&self) -> String {
+        format!(
+            "Postgres {} schema {} collection {}",
+            self.shown, self.schema, self.collection
+        )
+    }
+
     fn report(&self) -> Result<Vec<(String, String)>> {
         let version = self
             .extension_version()?

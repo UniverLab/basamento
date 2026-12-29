@@ -3,16 +3,17 @@
 
 use crate::sync::SyncReport;
 
-/// One line: what changed, what was embedded, what the index holds, and what was skipped.
-pub fn sync_summary(report: &SyncReport) -> String {
+/// One line: what changed, what was embedded, what the store holds, and what was skipped.
+/// `location` names the store in words for a person (see [`crate::contract::Store::location`]).
+pub fn sync_summary(report: &SyncReport, location: &str) -> String {
     let mut line = if report.changed == 0 && report.removed == 0 {
         format!(
-            "No file changed since the last sync, so nothing was embedded. The index holds {} in .basamento/index.db.",
+            "No file changed since the last sync, so nothing was embedded. The index holds {} in {location}.",
             plural(report.passages, "passage")
         )
     } else {
         format!(
-            "{} changed, {} removed; embedded {}. The index holds {} from {} in .basamento/index.db.",
+            "{} changed, {} removed; embedded {}. The index holds {} from {} in {location}.",
             plural(report.changed, "file"),
             report.removed,
             plural(report.embedded, "passage"),
@@ -70,7 +71,7 @@ mod tests {
             rebuilt: false,
             damaged: 0,
         };
-        let line = sync_summary(&report);
+        let line = sync_summary(&report, ".basamento/index.db");
         assert_eq!(line.lines().count(), 1, "summary: {line}");
         assert!(
             line.contains("2 files changed, 0 removed; embedded 3 passages."),
@@ -96,7 +97,7 @@ mod tests {
             ..SyncReport::default()
         };
         assert_eq!(
-            sync_summary(&report),
+            sync_summary(&report, ".basamento/index.db"),
             "1 file changed, 0 removed; embedded 1 passage. The index holds 1 passage from 1 file in .basamento/index.db."
         );
     }
@@ -109,8 +110,46 @@ mod tests {
             ..SyncReport::default()
         };
         assert_eq!(
-            sync_summary(&report),
+            sync_summary(&report, ".basamento/index.db"),
             "No file changed since the last sync, so nothing was embedded. The index holds 12 passages in .basamento/index.db."
+        );
+    }
+
+    #[test]
+    fn a_postgres_sync_names_the_server_schema_and_collection() {
+        let report = SyncReport {
+            files_read: 2,
+            passages: 14,
+            embedded: 14,
+            changed: 2,
+            added: 2,
+            ..SyncReport::default()
+        };
+        let line = sync_summary(
+            &report,
+            "Postgres db.example.invalid:5432/shop schema shop collection notes",
+        );
+        assert_eq!(line.lines().count(), 1, "summary: {line}");
+        assert!(
+            line.contains("in Postgres db.example.invalid:5432/shop schema shop collection notes."),
+            "{line}"
+        );
+    }
+
+    #[test]
+    fn a_qdrant_sync_names_the_server_and_collection() {
+        let report = SyncReport {
+            files_read: 1,
+            passages: 5,
+            ..SyncReport::default()
+        };
+        let line = sync_summary(
+            &report,
+            "Qdrant http://qdrant.example.invalid:6333 collection notes",
+        );
+        assert!(
+            line.contains("in Qdrant http://qdrant.example.invalid:6333 collection notes."),
+            "{line}"
         );
     }
 
@@ -129,6 +168,8 @@ mod tests {
             skipped: vec![("a.md".to_owned(), "empty".to_owned())],
             ..SyncReport::default()
         };
-        assert!(sync_summary(&report).ends_with("Skipped 1 file: a.md (empty)."));
+        assert!(
+            sync_summary(&report, ".basamento/index.db").ends_with("Skipped 1 file: a.md (empty).")
+        );
     }
 }

@@ -200,6 +200,9 @@ pub struct Counts {
 
 /// Where the index lives: passages, their vectors, file records and metadata.
 pub trait Store {
+    /// Where the passages live, in words for a person: `.basamento/index.db` for the local
+    /// index, the server and collection for a shared store. Never carries a secret.
+    fn location(&self) -> String;
     /// Applies one sync's writes in a single transaction: a failure leaves the store as it was.
     fn apply(&mut self, commit: &Commit) -> Result<()>;
     /// Every file record, sorted by path.

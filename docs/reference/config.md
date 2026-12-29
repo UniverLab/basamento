@@ -240,7 +240,7 @@ index = "exact"             # optional: exact (default) or hnsw
 - One sync at a time writes a collection. A second sync of the same collection stops with a busy error.
 - A folder keeps a random id in `.basamento/collection.id`, and the store keeps the same id. A different folder that uses the same collection key is refused: give it its own `collection`.
 - `status` shows the connection, the version of the `vector` extension and the size of this collection's rows in the tables, without indexes. Other collections of the same schema are not counted.
-- `status` runs the same checks on the Postgres store as on the SQLite index, and before the first sync it says there is no index yet. The time of the last sync is not tracked for Postgres yet, so `status` shows `never`.
+- `status` runs the same checks on the Postgres store as on the SQLite index, and before the first sync it says there is no index yet. Every sync records its time in the store, so `status` shows when the last sync ran; it names no index size, since the tables live on the server.
 - It was run against a local Postgres 17 server, not a managed cloud service.
 
 ## Qdrant
@@ -262,7 +262,7 @@ api_key_env = "BASAMENTO_QDRANT_KEY"         # optional: the variable that holds
 - Search by meaning is the same as with SQLite. Search by words uses client-side BM25 weighting with a fixed average length of 256 under the server's inverse document frequency, so its order is close to SQLite's but not identical.
 - Replacing a file writes its new passages first, then its file marker, then removes the old passages. A search never returns old and new passages together, and an interrupted replacement is finished by the next `sync`.
 - Qdrant has no lock: only one machine may `sync` a collection at a time. The local lock covers one machine only.
-- `status` shows the connection, the server version and the number of passages.
+- `status` shows the connection, the server version, the number of passages, and the time of the last sync the store recorded. It names no index size, since the points live on the server.
 - It was run against a local Qdrant 1.12.4 server, not a managed cloud service.
 
 ## Cloud sources

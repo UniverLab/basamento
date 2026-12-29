@@ -549,7 +549,8 @@ fn cmd_sync(
     if report.rebuilt {
         out_line("The index was made by an older version and could not be upgraded, so it was rebuilt from the folder.")?;
     }
-    out_line(sync_summary(&report))
+    let store = basamento_core::pipeline::open_collection_store(&root, env)?;
+    out_line(sync_summary(&report, &store.location()))
 }
 
 fn cmd_cache(action: Option<CacheAction>) -> Result<()> {

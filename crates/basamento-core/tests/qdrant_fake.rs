@@ -11,12 +11,21 @@ mod suite;
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
+use basamento_core::cache::Cache;
+use basamento_core::config;
 use basamento_core::contract::{Commit, Store};
+use basamento_core::embed::fake::FakeEmbedder;
 use basamento_core::embed::DIMENSIONS;
 use basamento_core::error::Error;
 use basamento_core::filter::parse;
+use basamento_core::init::init;
+use basamento_core::pipeline;
 use basamento_core::qdrant::{QdrantStore, Transport, Verb};
+use basamento_core::summary::sync_summary;
+use basamento_core::sync::{sync_stages, Stages, LAST_SYNC_KEY};
+use basamento_core::Progress;
 use serde_json::{json, Value};
+use tempfile::TempDir;
 
 /// One stored point: its payload and its vectors, as the request gave them.
 #[derive(Clone)]
@@ -435,4 +444,78 @@ fn a_leftover_passage_of_an_old_generation_is_never_returned_and_the_next_sync_r
         before,
         "the next sync did not remove the leftover"
     );
+}
+
+/// A sync over the fake server records when it ran, and its summary names the Qdrant
+/// server and collection: never the API key, and never a local index file.
+#[test]
+fn a_sync_records_its_time_and_names_the_qdrant_store() {
+    let dir = TempDir::new().expect("temp dir");
+    init(dir.path()).expect("init");
+    std::fs::create_dir_all(dir.path().join("notes")).expect("notes folder");
+    std::fs::write(
+        dir.path().join("notes/scale.md"),
+        "# Scale\n\nCheck the balance every week.\n",
+    )
+    .expect("note written");
+    let server = Arc::new(Mutex::new(Server::default()));
+    let mut store = store_on(&server, Some("key-for-the-test")).expect("prepared");
+    let config = config::load_env(dir.path(), None).expect("config");
+    let runner = pipeline::pdf_runner().expect("runner");
+    let source = pipeline::source(dir.path(), &config.source).expect("source");
+    let parser = pipeline::parser(dir.path(), &runner);
+    let chunker = pipeline::chunker();
+    let stages = Stages {
+        source: source.as_ref(),
+        parser: parser.as_ref(),
+        chunker: chunker.as_ref(),
+        guard_empty: false,
+        allow_empty: false,
+    };
+    let mut embedder = FakeEmbedder::new();
+    let mut cache = Cache::open(dir.path()).expect("cache");
+    let before = unix_now();
+    let report = sync_stages(
+        &stages,
+        &mut store,
+        &mut embedder,
+        &mut cache,
+        &config.chunk,
+        &config.embed.provider,
+        &mut |_: Progress| {},
+    )
+    .expect("sync");
+    let after = unix_now();
+    assert_eq!(report.files_read, 1, "one note synced: {report:?}");
+    assert!(report.passages > 0, "the note has passages: {report:?}");
+    let recorded: u64 = store
+        .meta_get(LAST_SYNC_KEY)
+        .expect("the sync time reads")
+        .expect("the sync recorded its time")
+        .parse()
+        .expect("seconds");
+    assert!(
+        (before..=after).contains(&recorded),
+        "the sync time {recorded} is not between {before} and {after}"
+    );
+    assert_eq!(
+        store.location(),
+        "Qdrant http://localhost:6333 collection basamento_test"
+    );
+    let line = sync_summary(&report, &store.location());
+    assert!(
+        line.contains("in Qdrant http://localhost:6333 collection basamento_test."),
+        "{line}"
+    );
+    assert!(!line.contains("key-for-the-test"), "{line}");
+    assert!(!line.contains(".basamento/index.db"), "{line}");
+}
+
+/// Seconds since 1970-01-01 UTC, for bounding a recorded sync time.
+#[cfg(test)]
+fn unix_now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("the clock runs")
+        .as_secs()
 }

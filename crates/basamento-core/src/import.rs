@@ -10,6 +10,7 @@ use crate::canopy::{self, Translated};
 use crate::config::{Config, CONFIG_FILE};
 use crate::error::{Error, Result};
 use crate::init::init;
+use crate::pipeline;
 use crate::registry::{default_name, Registry};
 use crate::scan::{scan, IGNORE_FILE};
 use crate::summary::sync_summary;
@@ -61,6 +62,8 @@ pub enum Outcome {
         folder: PathBuf,
         /// The collection name.
         name: String,
+        /// Where the passages live, in words for a person.
+        location: String,
         /// What the sync did.
         report: SyncReport,
     },
@@ -165,9 +168,10 @@ pub fn apply(
             },
             Item::Create { folder, name } => {
                 match import_one(folder, name, &plan.lines, registry, sync_fn) {
-                    Ok(report) => Outcome::Imported {
+                    Ok((report, location)) => Outcome::Imported {
                         folder: folder.clone(),
                         name: name.clone(),
+                        location,
                         report,
                     },
                     Err(err) => Outcome::Failed {
@@ -186,14 +190,16 @@ fn import_one(
     lines: &[String],
     registry: &mut Registry,
     sync_fn: &mut dyn FnMut(&Path) -> Result<SyncReport>,
-) -> Result<SyncReport> {
+) -> Result<(SyncReport, String)> {
     registry.register(name, folder)?;
     if let Err(err) = prepare(folder, lines, registry) {
         // Not saved yet, so only the in-memory entry is undone.
         let _ = registry.forget(name);
         return Err(err);
     }
-    sync_fn(folder)
+    let report = sync_fn(folder)?;
+    let location = pipeline::open_collection_store(folder, None).map(|store| store.location())?;
+    Ok((report, location))
 }
 
 /// Starts the collection, writes the exclusions, and saves the registry.
@@ -316,11 +322,12 @@ pub fn describe_outcomes(outcomes: &[Outcome]) -> String {
             Outcome::Imported {
                 folder,
                 name,
+                location,
                 report,
             } => lines.push(format!(
                 "Imported {} as {name}. {}",
                 folder.display(),
-                sync_summary(report)
+                sync_summary(report, location)
             )),
             Outcome::Failed { folder, message } => {
                 lines.push(format!("Could not import {}: {message}", folder.display()))

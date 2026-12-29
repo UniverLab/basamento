@@ -538,6 +538,10 @@ pub fn match_expression(text: &str) -> Option<String> {
 }
 
 impl Store for Index {
+    fn location(&self) -> String {
+        ".basamento/index.db".to_owned()
+    }
+
     fn apply(&mut self, commit: &Commit) -> Result<()> {
         self.commit(commit)
     }
