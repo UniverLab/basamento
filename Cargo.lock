@@ -249,6 +249,7 @@ dependencies = [
  "dirs",
  "flate2",
  "ignore",
+ "libloading",
  "lopdf 0.45.0",
  "notify",
  "opendal",

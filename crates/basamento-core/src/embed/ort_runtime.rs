@@ -170,22 +170,62 @@ fn extract_library(archive: &Path, dest: &Path) -> Result<()> {
     )))
 }
 
+/// Checks `so` is a loadable ONNX Runtime library without calling into `ort`.
+/// A failed `ort` load builds its error through the ONNX Runtime API itself,
+/// which hangs; this check returns the [`crate::Error::Model`] message first
+/// instead. A refused file is the same refused library, never a hang. Kept
+/// separate from [`load_once`] so tests call it without touching the
+/// once-per-process state.
+#[cfg(target_os = "linux")]
+fn precheck_library(so: &Path) -> Result<()> {
+    precheck_reason(so).map_err(|reason| {
+        crate::Error::Model(format!(
+            "ONNX Runtime at {} could not be loaded: {reason}",
+            so.display()
+        ))
+    })
+}
+
+/// Opens `so` with the system dynamic loader and proves it exports the
+/// `OrtGetApiBase` symbol, without calling into `ort` or running any foreign
+/// code beyond the loader itself. A bad file stops here with a message instead
+/// of hanging inside `ort`.
+#[cfg(target_os = "linux")]
+#[allow(unsafe_code)]
+fn precheck_reason(so: &Path) -> std::result::Result<(), String> {
+    // SAFETY: opening the library runs only the system loader's mapping, and
+    // looking up `OrtGetApiBase` reads the symbol's address without calling
+    // it; the `Library` is held for the whole lookup so the address stays valid.
+    unsafe {
+        let library = libloading::Library::new(so).map_err(|reason| reason.to_string())?;
+        library
+            .get::<*const ()>(b"OrtGetApiBase")
+            .map_err(|reason| {
+                format!("the file does not export the OrtGetApiBase symbol: {reason}")
+            })?;
+        Ok(())
+    }
+}
+
 /// Loads the library once per process. Later calls reuse the outcome.
 #[cfg(target_os = "linux")]
 fn load_once(so: &Path) -> Result<()> {
     static LOADED: OnceLock<std::result::Result<(), String>> = OnceLock::new();
     LOADED
         .get_or_init(|| {
-            ort::init_from(so).map_err(|err| err.to_string())?.commit();
+            precheck_library(so).map_err(|err| err.to_string())?;
+            ort::init_from(so)
+                .map_err(|err| {
+                    format!(
+                        "ONNX Runtime at {} could not be loaded: {err}",
+                        so.display()
+                    )
+                })?
+                .commit();
             Ok(())
         })
         .clone()
-        .map_err(|reason| {
-            crate::Error::Model(format!(
-                "ONNX Runtime at {} could not be loaded: {reason}",
-                so.display()
-            ))
-        })
+        .map_err(crate::Error::Model)
 }
 
 #[cfg(test)]
@@ -247,6 +287,40 @@ mod tests {
             extract_library(&archive, &dir.path().join("out")).expect_err("the library is missing");
         assert!(
             matches!(&err, crate::Error::Model(text) if text.contains(SO_ENTRY) && text.contains("sync")),
+            "{err}"
+        );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_text_file_is_refused_without_reaching_ort() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let fake = dir.path().join("libonnxruntime.so");
+        std::fs::write(&fake, b"not a shared object").expect("fixture");
+        let err = precheck_library(&fake).expect_err("a text file is not a library");
+        let path = fake.display().to_string();
+        assert!(
+            matches!(&err, crate::Error::Model(text) if text.contains(&path)),
+            "{err}"
+        );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_library_without_the_entry_symbol_is_refused() {
+        let candidate = [
+            "/lib/x86_64-linux-gnu/libc.so.6",
+            "/lib64/libc.so.6",
+            "/usr/lib/libc.so.6",
+        ]
+        .into_iter()
+        .find(|candidate| std::path::Path::new(candidate).is_file())
+        .expect("a system libc.so.6 to check against");
+        let libc = std::path::Path::new(candidate);
+        let err = precheck_library(libc).expect_err("libc has no OrtGetApiBase");
+        assert!(
+            matches!(&err, crate::Error::Model(text)
+                if text.contains(candidate) && text.contains("OrtGetApiBase")),
             "{err}"
         );
     }
