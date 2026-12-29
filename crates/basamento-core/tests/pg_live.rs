@@ -275,6 +275,37 @@ fn a_collection_runs_on_postgres_without_an_index_file() -> TestResult {
 }
 
 #[test]
+fn a_document_with_nul_syncs_and_is_found() -> TestResult {
+    let schema = Schema::new("nul");
+    let folder = TempDir::new()?;
+    let root = folder.path();
+    fs::write(
+        root.join("basamento.toml"),
+        format!(
+            "[store]\ntype = \"pgvector\"\nurl_env = \"{URL_VAR}\"\nschema = \"{}\"\ncollection = \"nul\"\n",
+            schema.0
+        ),
+    )?;
+    fs::create_dir_all(root.join("notes"))?;
+    fs::write(
+        root.join("notes/nul.md"),
+        b"# Head\x00ing\n\nThe lathe\x00 needs a new belt.\n",
+    )?;
+    let mut embedder = FakeEmbedder::new();
+    let synced = {
+        let _turn = PREPARE
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        sync_with(root, &mut embedder, &mut |_| {})?
+    };
+    assert_eq!(synced.files_read, 1);
+    let words = basamento_core::query(root, "lathe", Mode::Words, 5, None)?;
+    assert_eq!(words[0].entry.file, "notes/nul.md");
+    assert!(!words[0].entry.passage.text.contains('\0'));
+    Ok(())
+}
+
+#[test]
 fn a_postgres_collection_before_its_first_sync_is_out_of_date_not_broken() -> TestResult {
     let schema = Schema::new("fresh");
     let folder = shared_folder(&schema.0)?;

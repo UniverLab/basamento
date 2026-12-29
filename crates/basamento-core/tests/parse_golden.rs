@@ -10,7 +10,7 @@ use basamento_core::parse::{Documents, PARSE_VERSION_TEXT};
 use basamento_core::pipeline;
 
 /// The version the golden text below was written for.
-const PINNED_TEXT_VERSION: u32 = 2;
+const PINNED_TEXT_VERSION: u32 = 3;
 
 fn documents(runner: &basamento_core::pipeline::PdfRunner) -> Documents<'_> {
     Documents::new(Path::new("."), runner)
