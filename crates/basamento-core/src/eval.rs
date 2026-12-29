@@ -529,6 +529,7 @@ pub fn score(
                 mode: row.mode,
                 filter: &filter,
                 limit: k,
+                by_document: false,
             };
             let hits = query_at(root, store, config, ask, models)?;
             total.times.push(elapsed_ms(started));

@@ -177,6 +177,10 @@ enum Command {
         /// ext =, modified >= or <= a date, or a field of the document (=, !=, >=, <=, has)
         #[arg(long = "where", value_name = "CONDITIONS")]
         filter: Option<String>,
+        /// Order the documents of the collection by their best passage, one result per
+        /// document; the second pass never runs with it
+        #[arg(long, conflicts_with_all = ["names", "all"])]
+        by_document: bool,
         /// Collections to search, by name, separated by commas (for example papers,notes)
         #[arg(
             long = "in",
@@ -293,6 +297,46 @@ struct Search {
     names: Vec<String>,
     all: bool,
     env: Option<String>,
+    by_document: bool,
+}
+
+impl TryFrom<Command> for Search {
+    type Error = Error;
+
+    /// The `query` arguments as one [`Search`]; any other command is a bug in `run`.
+    fn try_from(command: Command) -> Result<Self> {
+        let Command::Query {
+            words,
+            json,
+            limit,
+            mode,
+            no_sync,
+            no_rerank,
+            filter,
+            names,
+            all,
+            env,
+            by_document,
+        } = command
+        else {
+            return Err(Error::Internal(
+                "the query arguments came from another command".to_owned(),
+            ));
+        };
+        Ok(Self {
+            text: words.join(" "),
+            json,
+            limit,
+            mode,
+            no_sync,
+            no_rerank,
+            filter,
+            names,
+            all,
+            env,
+            by_document,
+        })
+    }
 }
 
 /// `--limit` must be a whole number of at least 1.
@@ -381,29 +425,8 @@ fn run(command: Command) -> Result<ExitCode> {
                 .map_err(Error::Internal)
                 .map(|()| ExitCode::SUCCESS)
         }
-        Command::Query {
-            words,
-            json,
-            limit,
-            mode,
-            no_sync,
-            no_rerank,
-            filter,
-            names,
-            all,
-            env,
-        } => cmd_query(&Search {
-            text: words.join(" "),
-            json,
-            limit,
-            mode,
-            no_sync,
-            no_rerank,
-            filter,
-            names,
-            all,
-            env,
-        }),
+        query @ Command::Query { .. } => cmd_query(&Search::try_from(query)?),
+
         Command::Collections { action } => cmd_collections(action).map(|()| ExitCode::SUCCESS),
         Command::Eval {
             set,
@@ -649,7 +672,12 @@ fn cmd_query(search: &Search) -> Result<ExitCode> {
         no_sync: search.no_sync,
         env: search.env.as_deref(),
         filter: &filter,
-        reranker: reranker.as_deref(),
+        reranker: if search.by_document {
+            None
+        } else {
+            reranker.as_deref()
+        },
+        by_document: search.by_document,
     };
     let answer = multi::search(
         &selection,

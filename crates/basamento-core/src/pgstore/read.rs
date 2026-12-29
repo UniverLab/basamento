@@ -11,7 +11,7 @@ use postgres::types::ToSql;
 use postgres::{Client, Row};
 
 use super::filter_sql::{self, Clause};
-use super::sql::HNSW;
+use super::sql::{placeholders, HNSW};
 use super::store::{db_error, PgStore};
 use super::write::{table, vector_text};
 use crate::chunk::Passage;
@@ -101,6 +101,82 @@ pub fn search_vector(
     let ids = ids_in(&mut tx, &sql, &params)?;
     tx.commit().map_err(|err| db_error(&err))?;
     Ok(ids)
+}
+
+/// Ids of every passage the filter allows, smallest first. A plain scan, never the
+/// approximate index, so the complete ranking is never truncated.
+pub fn all_ids(client: &mut Client, store: &PgStore, filter: &Filter) -> Result<Vec<i64>> {
+    let mut clause = clause_for(client, store, filter, 2)?;
+    let sql = format!(
+        "SELECT p.id FROM {passages} p
+         WHERE p.collection = $1{cond}
+         ORDER BY p.id",
+        passages = table(store.schema(), "passages"),
+        cond = clause.and_sql(),
+    );
+    let mut params: Vec<Box<dyn ToSql + Sync>> = vec![Box::new(store.collection().to_owned())];
+    params.append(&mut clause.params);
+    ids_of(client, &sql, &params)
+}
+
+/// The vectors of these passages, in the order given; ids with no vector are left out.
+/// Read straight from the table, not through the approximate index.
+pub fn passage_vectors(
+    client: &mut Client,
+    store: &PgStore,
+    ids: &[i64],
+) -> Result<Vec<(i64, Vec<f32>)>> {
+    if ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    let Some(model) = meta_get(client, store, MODEL_KEY)? else {
+        return Ok(Vec::new());
+    };
+    let list = placeholders(3, ids.len());
+    let sql = format!(
+        "SELECT p.id, e.vec::text FROM {passages} p
+         JOIN {embeddings} e ON e.collection = p.collection AND e.text_hash = p.text_hash
+              AND e.model = $2
+         WHERE p.collection = $1 AND p.id IN ({list})",
+        passages = table(store.schema(), "passages"),
+        embeddings = table(store.schema(), "embeddings"),
+    );
+    let mut params: Vec<Box<dyn ToSql + Sync>> =
+        vec![Box::new(store.collection().to_owned()), Box::new(model)];
+    params.extend(ids.iter().map(|id| {
+        let boxed: Box<dyn ToSql + Sync> = Box::new(*id);
+        boxed
+    }));
+    let refs: Vec<&(dyn ToSql + Sync)> = params.iter().map(|p| p.as_ref()).collect();
+    let rows = client.query(&sql, &refs).map_err(|err| db_error(&err))?;
+    let mut by_id: std::collections::HashMap<i64, Vec<f32>> = std::collections::HashMap::new();
+    for row in &rows {
+        let id: i64 = row.get(0);
+        let text: String = row.get(1);
+        by_id.insert(id, parse_vector(&text)?);
+    }
+    Ok(ids
+        .iter()
+        .filter_map(|id| by_id.remove(id).map(|vector| (*id, vector)))
+        .collect())
+}
+
+/// The `[1,2,3]` text of a stored vector, back into values.
+fn parse_vector(text: &str) -> Result<Vec<f32>> {
+    let inner = text
+        .strip_prefix('[')
+        .and_then(|text| text.strip_suffix(']'))
+        .ok_or_else(|| Error::Internal(format!("a stored vector is not a list: {text}")))?;
+    if inner.is_empty() {
+        return Ok(Vec::new());
+    }
+    inner
+        .split(',')
+        .map(|part| {
+            part.parse::<f32>()
+                .map_err(|_| Error::Internal(format!("a stored vector is not a list: {text}")))
+        })
+        .collect()
 }
 
 /// The passages with these ids, in the order given.

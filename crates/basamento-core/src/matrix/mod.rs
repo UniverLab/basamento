@@ -365,6 +365,7 @@ fn time_queries(
             mode,
             filter: &filter,
             limit: k,
+            by_document: false,
         };
         let search = |embedder: &mut dyn Embedder| {
             let models = Models {

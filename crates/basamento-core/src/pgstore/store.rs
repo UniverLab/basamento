@@ -196,6 +196,16 @@ impl Store for PgStore {
         read::search_vector(&mut client, self, vector, filter, limit)
     }
 
+    fn all_ids(&self, filter: &Filter) -> Result<Vec<i64>> {
+        let mut client = self.lock()?;
+        read::all_ids(&mut client, self, filter)
+    }
+
+    fn vectors_of(&self, ids: &[i64]) -> Result<Vec<(i64, Vec<f32>)>> {
+        let mut client = self.lock()?;
+        read::passage_vectors(&mut client, self, ids)
+    }
+
     fn passages(&self, ids: &[i64]) -> Result<Vec<Found>> {
         let mut client = self.lock()?;
         read::passages(&mut client, self, ids)

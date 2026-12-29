@@ -209,6 +209,13 @@ pub trait Store {
     fn search_words(&self, text: &str, filter: &Filter, limit: usize) -> Result<Vec<i64>>;
     /// Ids of the passages whose vectors are nearest to `vector`, nearest first, at most `limit`.
     fn search_vector(&self, vector: &[f32], filter: &Filter, limit: usize) -> Result<Vec<i64>>;
+    /// Ids of every passage the filter allows, smallest first. The complete ranking behind
+    /// `query --by-document` starts here instead of from the capped nearest search, so an
+    /// approximate index never truncates it.
+    fn all_ids(&self, filter: &Filter) -> Result<Vec<i64>>;
+    /// The vectors of these passages, in the order given; ids with no vector are left out.
+    /// The complete meaning ranking measures them in Rust, exactly.
+    fn vectors_of(&self, ids: &[i64]) -> Result<Vec<(i64, Vec<f32>)>>;
     /// The passages with these ids, in the order given.
     fn passages(&self, ids: &[i64]) -> Result<Vec<Found>>;
     /// The parents with these ids, in the order given. Empty for an index without parents.

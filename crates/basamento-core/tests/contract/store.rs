@@ -234,6 +234,59 @@ pub fn check_store(store: &mut dyn Store) {
     check_sentence_words(store);
     check_filters(store);
     check_sections(store);
+    check_complete_ranking(store);
+}
+
+/// The complete ranking behind `query --by-document`: every passage id, smallest first,
+/// each with its vector, on every store.
+fn check_complete_ranking(store: &mut dyn Store) {
+    fill(store, "g1.md", "grouped one", 0);
+    fill(store, "g2.md", "grouped two", 1);
+    let ids = store.all_ids(&Filter::default()).unwrap();
+    assert!(
+        ids.windows(2).all(|pair| pair[0] < pair[1]),
+        "complete ids come smallest first"
+    );
+    let files: Vec<String> = store
+        .passages(&ids)
+        .unwrap()
+        .into_iter()
+        .map(|found| found.entry.file)
+        .collect();
+    assert!(files.contains(&"g1.md".to_owned()), "g1 is listed");
+    assert!(files.contains(&"g2.md".to_owned()), "g2 is listed");
+    let vectors = store.vectors_of(&ids).unwrap();
+    assert_eq!(vectors.len(), ids.len(), "every passage has its vector");
+    assert_eq!(
+        vectors.iter().map(|(id, _)| *id).collect::<Vec<_>>(),
+        ids,
+        "vectors keep the order given"
+    );
+    for (id, vector) in &vectors {
+        let file = store.passages(&[*id]).unwrap().remove(0).entry.file;
+        let expected = if file == "g1.md" {
+            unit(0)
+        } else if file == "g2.md" {
+            unit(1)
+        } else {
+            continue;
+        };
+        assert_eq!(*vector, expected, "{file} keeps its vector");
+    }
+    let only = store
+        .all_ids(&filter::parse("path = \"g1.md\"").expect("condition"))
+        .unwrap();
+    let files: Vec<String> = store
+        .passages(&only)
+        .unwrap()
+        .into_iter()
+        .map(|found| found.entry.file)
+        .collect();
+    assert_eq!(
+        files,
+        ["g1.md"],
+        "the filter applies to the complete ranking"
+    );
 }
 
 /// The sections a passage records come back with it, from every store, and a passage stored

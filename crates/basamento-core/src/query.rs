@@ -13,7 +13,7 @@ use crate::filter::{Field, Filter};
 use crate::index::sha256_hex;
 use crate::pipeline;
 use crate::rerank::{self, Reranker};
-use crate::retrieve::Second;
+use crate::retrieve::{retrieve_by_document, Second};
 use crate::vectors;
 
 pub use crate::contract::{Hit, Location, Mode, Ranks};
@@ -93,6 +93,7 @@ pub fn query_with(
         mode,
         filter,
         limit,
+        by_document: false,
     };
     query_at(root, store.as_ref(), &config, ask, models)
 }
@@ -108,6 +109,10 @@ pub struct Ask<'a> {
     pub filter: &'a Filter,
     /// Most hits to return.
     pub limit: usize,
+    /// One result per document, ordered by each document's best passage, without the
+    /// second pass. With `--limit` at or above the document count, every document with a
+    /// ranked passage is listed.
+    pub by_document: bool,
 }
 
 /// Like [`query_with`], over the open `store` and with the settings `config` (the matrix of
@@ -124,6 +129,7 @@ pub fn query_at(
         mode,
         filter,
         limit,
+        by_document,
     } = ask;
     if match_expression(text).is_none() {
         return Err(Error::EmptyQuery);
@@ -138,6 +144,19 @@ pub fn query_at(
         })?;
         Some(embed_query_cached(root, &config.embed, text, embedder)?)
     };
+    // Grouped by document, the ranking is complete and the second pass never runs with it,
+    // even when `[retrieve] rerank` is set.
+    if by_document {
+        return retrieve_by_document(
+            store,
+            text,
+            vector.as_deref(),
+            mode,
+            filter,
+            limit,
+            config.retrieve.alpha,
+        );
+    }
     let second = reranker
         .filter(|_| config.retrieve.rerank != rerank::NONE)
         .map(|reranker| Second {

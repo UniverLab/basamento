@@ -152,6 +152,14 @@ impl Store for QdrantStore {
         self.search_vector_ids(vector, filter, limit)
     }
 
+    fn all_ids(&self, filter: &Filter) -> Result<Vec<i64>> {
+        self.all_passage_ids(filter)
+    }
+
+    fn vectors_of(&self, ids: &[i64]) -> Result<Vec<(i64, Vec<f32>)>> {
+        self.passage_vectors(ids)
+    }
+
     fn passages(&self, ids: &[i64]) -> Result<Vec<Found>> {
         self.found_by_kind(ids, "passage")
     }

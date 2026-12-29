@@ -496,3 +496,63 @@ fn skill_prints_the_agent_skill_and_exits_zero() {
         assert!(text.contains(heading), "the skill has `{heading}`: {text}");
     }
 }
+
+#[test]
+fn by_document_conflicts_with_in_and_all() {
+    let dir = TempDir::new().expect("temp dir");
+    let output = run(
+        dir.path(),
+        &["query", "gearbox", "--by-document", "--in", "papers"],
+    );
+    assert_eq!(output.status.code(), Some(2));
+    let message = stderr(&output);
+    assert!(message.contains("--by-document"), "usage: {message}");
+    assert!(message.contains("--in"), "usage: {message}");
+    let output = run(dir.path(), &["query", "gearbox", "--by-document", "--all"]);
+    assert_eq!(output.status.code(), Some(2));
+    let message = stderr(&output);
+    assert!(message.contains("--by-document"), "usage: {message}");
+    assert!(message.contains("--all"), "usage: {message}");
+}
+
+#[test]
+fn by_document_words_lists_each_document_once() {
+    let dir = TempDir::new().expect("temp dir");
+    basamento_core::init(dir.path()).expect("init");
+    // `a.md` holds two matching passages (each near the passage limit, so neither packs
+    // into the other): an ordinary query would print it twice, grouped it prints once.
+    let first = "Gearbox oil keeps the workshop balance. ".repeat(30);
+    let second = "Gearbox filters keep the workshop balance. ".repeat(30);
+    fs::write(
+        dir.path().join("a.md"),
+        format!("{}\n\n{}\n", first.trim_end(), second.trim_end()),
+    )
+    .expect("note");
+    fs::write(dir.path().join("b.md"), "Check the gearbox filter.\n").expect("note");
+    basamento_core::sync_with(dir.path(), &mut FakeEmbedder::new(), &mut |_| {}).expect("sync");
+    let output = run(
+        dir.path(),
+        &["query", "gearbox", "--by-document", "--mode", "words"],
+    );
+    assert!(output.status.success(), "stderr: {}", stderr(&output));
+    let text = stdout(&output);
+    assert!(text.contains("a.md"), "output: {text}");
+    assert!(text.contains("b.md"), "output: {text}");
+    let output = run(
+        dir.path(),
+        &[
+            "query",
+            "gearbox",
+            "--by-document",
+            "--json",
+            "--mode",
+            "words",
+        ],
+    );
+    assert!(output.status.success(), "stderr: {}", stderr(&output));
+    let document: Value = serde_json::from_str(&stdout(&output)).expect("valid JSON");
+    let results = document["results"].as_array().expect("results");
+    assert_eq!(results.len(), 2);
+    assert_ne!(results[0]["file"], results[1]["file"]);
+    assert!(results[0].get("rerank_score").is_none());
+}

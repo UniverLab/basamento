@@ -472,6 +472,40 @@ impl Index {
         Ok(ids)
     }
 
+    /// Rowids of every passage the filter allows, smallest first. Unlike the nearest
+    /// search, this is never capped: the complete ranking reads the whole collection.
+    pub fn all_ids(&self, filter: &Filter) -> Result<Vec<i64>> {
+        let (clause, params) = self.clause_params(filter)?;
+        let sql = format!("SELECT rowid FROM passages WHERE 1 = 1{clause} ORDER BY rowid");
+        let mut stmt = self.conn.prepare(&sql)?;
+        let ids = stmt
+            .query_map(rusqlite::params_from_iter(params.iter()), |row| row.get(0))?
+            .collect::<rusqlite::Result<Vec<i64>>>()?;
+        Ok(ids)
+    }
+
+    /// The vectors of these rowids, in the order given; rowids with no vector are left out.
+    pub fn passage_vectors(&self, ids: &[i64]) -> Result<Vec<(i64, Vec<f32>)>> {
+        let dims = vectors::stored_dimensions(&self.conn)?;
+        let mut stmt = self
+            .conn
+            .prepare("SELECT embedding FROM passage_vectors WHERE rowid = ?1")?;
+        let mut found = Vec::with_capacity(ids.len());
+        for id in ids {
+            let bytes: Option<Vec<u8>> =
+                stmt.query_row(params![id], |row| row.get(0)).optional()?;
+            let Some(bytes) = bytes else {
+                continue;
+            };
+            let size = dims.unwrap_or(bytes.len() / 4);
+            let Some(vector) = vectors::decode(&bytes, size) else {
+                return Err(Error::Db("a stored vector has the wrong size".to_owned()));
+            };
+            found.push((*id, vector));
+        }
+        Ok(found)
+    }
+
     /// The passages with these rowids, in the order given.
     pub fn passages(&self, ids: &[i64]) -> Result<Vec<Found>> {
         let mut stmt = self.conn.prepare(
@@ -521,6 +555,14 @@ impl Store for Index {
 
     fn search_vector(&self, vector: &[f32], filter: &Filter, limit: usize) -> Result<Vec<i64>> {
         self.nearest_filtered(vector, filter, limit)
+    }
+
+    fn all_ids(&self, filter: &Filter) -> Result<Vec<i64>> {
+        Index::all_ids(self, filter)
+    }
+
+    fn vectors_of(&self, ids: &[i64]) -> Result<Vec<(i64, Vec<f32>)>> {
+        Index::passage_vectors(self, ids)
     }
 
     fn fields_summary(&self) -> Result<Vec<FieldSummary>> {

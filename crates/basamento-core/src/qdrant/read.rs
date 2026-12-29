@@ -352,6 +352,40 @@ impl QdrantStore {
     ) -> Result<Vec<i64>> {
         self.search_points("dense", &json!(vector), filter, limit)
     }
+
+    /// Ids of every current passage the filter allows, smallest first. A scroll past the
+    /// search limit, so the complete ranking reads the whole collection.
+    pub(super) fn all_passage_ids(&self, filter: &Filter) -> Result<Vec<i64>> {
+        let current = self.current_generations()?;
+        let server_filter = kind_filter(&self.scope, &["passage"], Vec::new());
+        let points = self.scroll(&server_filter, &Json::Bool(true), false)?;
+        let mut ids: Vec<i64> = points
+            .iter()
+            .filter(|point| is_current(&point.payload, &current))
+            .filter(|point| matcher::passes(&point.payload, filter))
+            .map(|point| point.id)
+            .collect();
+        ids.sort_unstable();
+        Ok(ids)
+    }
+
+    /// The dense vectors of these passages, in the order given; ids with no vector are
+    /// left out.
+    pub(super) fn passage_vectors(&self, ids: &[i64]) -> Result<Vec<(i64, Vec<f32>)>> {
+        let by_id: HashMap<i64, Vec<f32>> = self
+            .retrieve(ids, false, true)?
+            .into_iter()
+            .filter_map(|point| {
+                let dense: Vec<f32> =
+                    serde_json::from_value(point.vector.get("dense")?.clone()).ok()?;
+                Some((point.id, dense))
+            })
+            .collect();
+        Ok(ids
+            .iter()
+            .filter_map(|id| by_id.get(id).map(|vector| (*id, vector.clone())))
+            .collect())
+    }
 }
 
 /// The ids of the points that are current and meet the filter, at most `limit`, in order.

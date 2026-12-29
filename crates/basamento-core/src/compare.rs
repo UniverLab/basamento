@@ -387,6 +387,7 @@ fn search(
         mode: target.mode()?,
         filter,
         limit: k,
+        by_document: false,
     };
     let models = Models {
         embedder: match &mut models.embedder {

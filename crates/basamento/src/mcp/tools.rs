@@ -143,6 +143,7 @@ pub fn search_in(
         env,
         filter: &filter,
         reranker: reranker.as_deref(),
+        by_document: false,
     };
     let mut found = multi::search(
         &selection,

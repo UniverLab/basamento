@@ -12,7 +12,9 @@ use crate::filter::Filter;
 use crate::freshness::{refresh_in, Freshness};
 use crate::fuse::{rrf, RRF_K};
 use crate::pipeline;
-use crate::query::{self, hit_json, query_with, verify_model_in, Hit, Mode, Models, JSON_VERSION};
+use crate::query::{
+    self, hit_json, query_at, verify_model_in, Ask, Hit, Mode, Models, JSON_VERSION,
+};
 use crate::remote;
 use crate::rerank::Reranker;
 use crate::Progress;
@@ -98,6 +100,9 @@ pub struct Request<'a> {
     pub filter: &'a Filter,
     /// The second pass of `[retrieve] rerank`, when one is loaded for this search.
     pub reranker: Option<&'a dyn Reranker>,
+    /// Order the documents of the collection by their best passage, one result per
+    /// document; only one collection may be searched this way.
+    pub by_document: bool,
 }
 
 /// Searches each `(name, folder)` of `selection` and merges the results by reciprocal rank
@@ -114,6 +119,11 @@ pub fn search(
 ) -> Result<Answer> {
     if query::match_expression(request.text).is_none() {
         return Err(Error::EmptyQuery);
+    }
+    if request.by_document && selection.len() > 1 {
+        return Err(Error::Internal(
+            "`--by-document` cannot be used with `--in` or `--all`: it orders the documents of one collection, so search them one at a time".to_owned(),
+        ));
     }
     let limit = request.limit;
     let mut answer = Answer::default();
@@ -168,28 +178,31 @@ fn search_one(
     }
     let env = request.env;
     let fresh = refresh_in(root, env, progress, request.no_sync, source)?;
-    let (text, mode, limit) = (request.text, request.mode, request.limit);
-    let hits = if mode == Mode::Words {
-        query_with(
+    let config = config::load_env(root, env)?;
+    let store = pipeline::open_collection_store(root, env)?;
+    let ask = Ask {
+        text: request.text,
+        mode: request.mode,
+        filter: request.filter,
+        limit: request.limit,
+        by_document: request.by_document,
+    };
+    let hits = if request.mode == Mode::Words {
+        query_at(
             root,
-            env,
-            text,
-            mode,
-            request.filter,
-            limit,
+            store.as_ref(),
+            &config,
+            ask,
             models(None, request.reranker),
         )?
     } else {
-        let embed = config::load_env(root, env)?.embed;
-        verify_model_in(&embed, pipeline::open_collection_store(root, env)?.as_ref())?;
-        let embedder = source.embedder(root, env, &embed, progress)?;
-        query_with(
+        verify_model_in(&config.embed, store.as_ref())?;
+        let embedder = source.embedder(root, env, &config.embed, progress)?;
+        query_at(
             root,
-            env,
-            text,
-            mode,
-            request.filter,
-            limit,
+            store.as_ref(),
+            &config,
+            ask,
             models(Some(embedder), request.reranker),
         )?
     };

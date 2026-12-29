@@ -2,13 +2,13 @@
 //! and fuses their ranked lists with reciprocal rank fusion. Fusion lives only here. With a
 //! second pass on, the best candidates are read again by a cross-encoder and reordered.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use crate::chunk::Passage;
 use crate::contract::{Found, Location, Retriever, Store};
 use crate::error::{Error, Result};
 use crate::filter::Filter;
-use crate::fuse::{rrf, rrf_weighted, RRF_K};
+use crate::fuse::{rrf, rrf_weighted, Fused, RRF_K};
 use crate::query::{Hit, Mode, Ranks};
 use crate::rerank::{order, Reranker};
 
@@ -95,6 +95,130 @@ impl Retriever for HybridRetriever<'_> {
             Some(second) => rescore(second, text, pairs, limit),
         }
     }
+}
+
+/// Ranks every passage of the collection and keeps each document's best one: at most
+/// `limit` documents, best first. With words, every passage the word search matches; with
+/// meaning, every passage by exact distance; with hybrid, the two fused the same way as an
+/// ordinary search. A document takes the place of its best passage, so ties keep the order
+/// of the fused ranking. Parents never come into it: each result is the passage itself,
+/// with no `matched` and no second pass.
+pub fn retrieve_by_document(
+    store: &dyn Store,
+    text: &str,
+    vector: Option<&[f32]>,
+    mode: Mode,
+    filter: &Filter,
+    limit: usize,
+    alpha: f64,
+) -> Result<Vec<Hit>> {
+    let counts = store.counts()?;
+    let words = if mode == Mode::Meaning {
+        Vec::new()
+    } else {
+        store.search_words(text, filter, counts.passages)?
+    };
+    let meaning = if mode == Mode::Words {
+        Vec::new()
+    } else {
+        let vector = vector.ok_or_else(|| {
+            Error::Model("this search needs the embedding model, which was not loaded".to_owned())
+        })?;
+        exact_order(store, vector, filter)?
+    };
+    let fused = match mode {
+        Mode::Words => rrf(std::slice::from_ref(&words), RRF_K),
+        Mode::Meaning => rrf(std::slice::from_ref(&meaning), RRF_K),
+        Mode::Hybrid => rrf_weighted(
+            &[
+                (2.0 * alpha, meaning.as_slice()),
+                (2.0 * (1.0 - alpha), words.as_slice()),
+            ],
+            RRF_K,
+        ),
+    };
+    by_document(store, &fused, mode, &words, &meaning, limit)
+}
+
+/// Every passage the filter allows, nearest first by exact squared distance, ties by id.
+/// The store's own nearest search is capped and may be approximate; this one is neither.
+fn exact_order(store: &dyn Store, vector: &[f32], filter: &Filter) -> Result<Vec<i64>> {
+    let ids = store.all_ids(filter)?;
+    let by_id: HashMap<i64, Vec<f32>> = store.vectors_of(&ids)?.into_iter().collect();
+    let mut ranked: Vec<(i64, f64)> = Vec::with_capacity(ids.len());
+    for id in &ids {
+        let Some(other) = by_id.get(id).filter(|other| other.len() == vector.len()) else {
+            continue;
+        };
+        ranked.push((*id, squared_distance(vector, other)));
+    }
+    ranked.sort_by(|a, b| a.1.total_cmp(&b.1).then(a.0.cmp(&b.0)));
+    Ok(ranked.into_iter().map(|(id, _)| id).collect())
+}
+
+/// The squared distance of two vectors of the same length.
+fn squared_distance(first: &[f32], second: &[f32]) -> f64 {
+    first
+        .iter()
+        .zip(second)
+        .map(|(a, b)| {
+            let gap = f64::from(*a) - f64::from(*b);
+            gap * gap
+        })
+        .sum()
+}
+
+/// The hits of the fused ranking, grouped by file: each document keeps its best passage,
+/// at most `limit` documents. Entries come from the passages only, never the parents.
+fn by_document(
+    store: &dyn Store,
+    fused: &[Fused],
+    mode: Mode,
+    words: &[i64],
+    meaning: &[i64],
+    limit: usize,
+) -> Result<Vec<Hit>> {
+    if limit == 0 {
+        return Ok(Vec::new());
+    }
+    let ids: Vec<i64> = fused.iter().map(|item| item.id).collect();
+    let found: HashMap<i64, Found> = store
+        .passages(&ids)?
+        .into_iter()
+        .map(|found| (found.id, found))
+        .collect();
+    let mut seen: HashSet<&str> = HashSet::new();
+    let mut best: Vec<(i64, f64)> = Vec::new();
+    for item in fused {
+        let Some(own) = found.get(&item.id) else {
+            continue;
+        };
+        if seen.insert(own.entry.file.as_str()) {
+            best.push((item.id, item.score));
+            if best.len() == limit {
+                break;
+            }
+        }
+    }
+    let mut hits = Vec::with_capacity(best.len());
+    for (id, score) in &best {
+        let Some(own) = found.get(id) else {
+            continue;
+        };
+        let ranks = Ranks {
+            words: rank_of(words, *id),
+            meaning: rank_of(meaning, *id),
+        };
+        hits.push(Hit {
+            entry: own.entry.clone(),
+            found_by: found_by(mode, ranks),
+            ranks,
+            score: *score,
+            matched: Vec::new(),
+            rerank: None,
+        });
+    }
+    Ok(hits)
 }
 
 /// Reads the candidates again with the second pass and keeps the best `limit`.
