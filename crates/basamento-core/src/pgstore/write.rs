@@ -4,7 +4,7 @@
 use postgres::{Client, Transaction};
 
 use super::store::{db_error, PgStore};
-use crate::contract::{Commit, Entry, FileRecord, CHUNKING_KEY, MODEL_KEY};
+use crate::contract::{Commit, Entry, FileRecord, CHUNKING_KEY, MODEL_KEY, WORDS_BM25, WORDS_KEY};
 use crate::error::{Error, Result};
 use crate::frontmatter::Field;
 use crate::index::sections;
@@ -35,6 +35,7 @@ pub fn apply(client: &mut Client, schema: &str, collection: &str, commit: &Commi
     }
     set_meta(&mut tx, &scope, MODEL_KEY, &commit.model)?;
     set_meta(&mut tx, &scope, CHUNKING_KEY, &commit.chunking)?;
+    set_meta(&mut tx, &scope, WORDS_KEY, WORDS_BM25)?;
     tx.commit().map_err(|err| db_error(&err))
 }
 

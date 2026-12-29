@@ -259,7 +259,7 @@ api_key_env = "BASAMENTO_QDRANT_KEY"         # optional: the variable that holds
 - `http` is accepted only for `localhost`, an address in 127.0.0.0/8 or `::1`. An address with a user name or password is refused: the key goes in `api_key_env`.
 - The first `sync` creates the Qdrant collection with a dense vector (the size of the embedding model, cosine distance) and a sparse vector for words. A collection that exists with another size or distance is refused and left unchanged.
 - Several folders can share one Qdrant collection: each folder's points carry its own key (the folder's name, with `@env` when one is set), as with Postgres. The `collection` above is the Qdrant collection, not that key.
-- Search by meaning is the same as with SQLite. Search by words uses sparse term vectors weighted by the server's inverse document frequency, so its results are not promised to be identical to SQLite's.
+- Search by meaning is the same as with SQLite. Search by words uses client-side BM25 weighting with a fixed average length of 256 under the server's inverse document frequency, so its order is close to SQLite's but not identical.
 - Replacing a file writes its new passages first, then its file marker, then removes the old passages. A search never returns old and new passages together, and an interrupted replacement is finished by the next `sync`.
 - Qdrant has no lock: only one machine may `sync` a collection at a time. The local lock covers one machine only.
 - `status` shows the connection, the server version and the number of passages.

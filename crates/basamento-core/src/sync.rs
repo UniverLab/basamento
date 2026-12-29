@@ -18,6 +18,7 @@ use crate::config;
 use crate::consent::Estimate;
 use crate::contract::{
     Chunker, Content, Entry, FileRecord, Parser, Source, Store, CHUNKING_KEY, MODEL_KEY,
+    WORDS_BM25, WORDS_KEY,
 };
 
 use crate::embed::Embedder;
@@ -425,7 +426,8 @@ pub fn sync_stages(
     );
     let rebuild = previous.0 != model
         || previous.1 != chunking
-        || store.meta_get(PARSE_COMMANDS_KEY)?.unwrap_or_default() != state;
+        || store.meta_get(PARSE_COMMANDS_KEY)?.unwrap_or_default() != state
+        || store.meta_get(WORDS_KEY)?.unwrap_or_default() != WORDS_BM25;
     let stored: HashMap<String, FileRecord> = store
         .files()?
         .into_iter()

@@ -301,6 +301,7 @@ impl Index {
         }
         vectors::set_model(&tx, &commit.model)?;
         vectors::set_meta(&tx, vectors::CHUNKING_KEY, &commit.chunking)?;
+        vectors::set_meta(&tx, vectors::WORDS_KEY, vectors::WORDS_BM25)?;
         tx.commit()?;
         Ok(())
     }

@@ -108,7 +108,8 @@ impl QdrantStore {
         self.upsert(&markers)?;
         self.remove_replaced(commit, &generation)?;
         self.set_meta_point(crate::contract::MODEL_KEY, &commit.model)?;
-        self.set_meta_point(crate::contract::CHUNKING_KEY, &commit.chunking)
+        self.set_meta_point(crate::contract::CHUNKING_KEY, &commit.chunking)?;
+        self.set_meta_point(crate::contract::WORDS_KEY, crate::contract::WORDS_BM25)
     }
 
     /// Writes the parents of the commit and returns, for each passage, the id of its parent.

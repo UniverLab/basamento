@@ -1,5 +1,5 @@
 //! Identifiers and sparse vectors. Point ids are 63-bit hashes (Qdrant takes unsigned 64-bit
-//! ids); words become 32-bit term ids with their counts. Tokens are folded the way the SQLite
+//! ids); words become 32-bit term ids with their BM25 weights. Tokens are folded the way the SQLite
 //! word index folds them: lower case, accents removed.
 
 use std::collections::BTreeMap;
@@ -78,17 +78,46 @@ pub fn term_id(token: &str) -> u32 {
         .map_or(0, u32::from_be_bytes)
 }
 
-/// The sparse vector of `text`: term ids in increasing order, each with its count of words.
+/// Saturation of the term frequency in [`sparse_of`]: a repeated word weighs less each time.
+pub const BM25_K1: f32 = 1.2;
+
+/// How much a longer text lowers a term's weight in [`sparse_of`].
+pub const BM25_B: f32 = 0.75;
+
+/// The fixed average text length, in tokens, that [`sparse_of`] normalises against.
+pub const BM25_AVG_LEN: f32 = 256.0;
+
+/// The BM25 weight of a term seen `tf` times in a text of `len` tokens.
+fn bm25(tf: u32, len: usize) -> f32 {
+    let tf = tf as f32;
+    let len = len as f32;
+    tf * (BM25_K1 + 1.0) / (tf + BM25_K1 * (1.0 - BM25_B + BM25_B * len / BM25_AVG_LEN))
+}
+
+/// The sparse vector of `text`: term ids in increasing order, each with its BM25 weight, so
+/// that words search ranks close to the SQLite one. The server applies its own idf on top.
 #[must_use]
 pub fn sparse_of(text: &str) -> (Vec<u32>, Vec<f32>) {
+    let words = tokens(text);
+    let len = words.len();
     let mut counts: BTreeMap<u32, u32> = BTreeMap::new();
-    for token in tokens(text) {
+    for token in words {
         *counts.entry(term_id(&token)).or_default() += 1;
     }
     counts
         .into_iter()
-        .map(|(term, count)| (term, count as f32))
+        .map(|(term, tf)| (term, bm25(tf, len)))
         .unzip()
+}
+
+/// The sparse vector of a query: term ids in increasing order, each with weight 1.
+#[must_use]
+pub fn sparse_query_of(text: &str) -> (Vec<u32>, Vec<f32>) {
+    let mut terms: BTreeMap<u32, f32> = BTreeMap::new();
+    for token in tokens(text) {
+        terms.insert(term_id(&token), 1.0);
+    }
+    terms.into_iter().unzip()
 }
 
 #[cfg(test)]
@@ -116,9 +145,50 @@ mod tests {
     #[test]
     fn a_word_and_its_accented_form_share_a_term() {
         assert_eq!(sparse_of("calibración"), sparse_of("CALIBRACION"));
-        let (terms, counts) = sparse_of("pan pan vino");
+        let (terms, _) = sparse_of("pan pan vino");
         assert_eq!(terms.len(), 2);
-        assert!(counts.contains(&2.0));
+    }
+
+    fn weight_of(text: &str, word: &str) -> f32 {
+        let (terms, values) = sparse_of(text);
+        let term = term_id(word);
+        terms
+            .iter()
+            .position(|found| *found == term)
+            .map(|at| values[at])
+            .expect("the word is in the text")
+    }
+
+    fn close(actual: f32, expected: f64) {
+        assert!(
+            (f64::from(actual) - expected).abs() < 1e-5,
+            "weight {actual} differs from pinned {expected}"
+        );
+    }
+
+    #[test]
+    fn repeated_words_saturate_instead_of_counting_twice() {
+        close(weight_of("pan pan vino", "pan"), 1.904311073541843);
+        close(weight_of("pan pan vino", "vino"), 1.6786885245901642);
+        assert!(weight_of("pan pan vino", "pan") < 2.0 * weight_of("pan pan vino", "vino"));
+    }
+
+    #[test]
+    fn a_long_text_weighs_each_word_less() {
+        let long = vec!["pan"; 300].join(" ");
+        close(weight_of(&long, "pan"), 2.190110283252189);
+        assert!(weight_of(&long, "pan") / 300.0 < weight_of("pan", "pan"));
+        close(weight_of("pan", "pan"), 1.6877434821696136);
+    }
+
+    #[test]
+    fn a_query_weighs_each_distinct_word_as_one() {
+        let (terms, values) = sparse_query_of("pan pan vino");
+        assert_eq!(terms.len(), 2);
+        assert!(values.iter().all(|value| *value == 1.0));
+        let mut ordered = terms.clone();
+        ordered.sort_unstable();
+        assert_eq!(terms, ordered);
     }
 
     #[test]

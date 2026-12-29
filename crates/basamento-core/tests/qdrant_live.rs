@@ -11,6 +11,7 @@ mod suite;
 use std::error::Error as StdError;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use basamento_core::contract::Store;
 use basamento_core::embed::fetch::JsonClient;
 use basamento_core::embed::DIMENSIONS;
 use basamento_core::qdrant::{QdrantStore, Verb};
@@ -90,6 +91,29 @@ fn the_qdrant_store_meets_the_store_contract_on_a_live_server() -> TestResult {
     let mut store = store(&collection, "notes")?;
     suite::check_store(&mut store);
     suite::check_filters(&mut store);
+    Ok(())
+}
+
+#[test]
+fn words_search_prefers_both_query_words_over_repetition() -> TestResult {
+    if !server_named() {
+        return Ok(());
+    }
+    let collection = Collection::new("bm25")?;
+    let mut store = store(&collection, "notes")?;
+    let mut long = String::from("alfa");
+    for _ in 0..200 {
+        long.push_str(" alfa");
+    }
+    suite::fill(&mut store, "short.md", "alfa beta", 0);
+    suite::fill(&mut store, "long.md", &long, 1);
+    let found = store.search_words("alfa beta", &basamento_core::filter::Filter::default(), 10)?;
+    let files: Vec<String> = store
+        .passages(&found)?
+        .iter()
+        .map(|one| one.entry.file.clone())
+        .collect();
+    assert_eq!(files, vec!["short.md".to_owned(), "long.md".to_owned()]);
     Ok(())
 }
 

@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use serde_json::{json, Value as Json};
 
 use super::http::Verb;
-use super::ids::{id_of, sparse_of};
+use super::ids::{id_of, sparse_query_of};
 use super::matcher;
 use super::payload::{found_of, record_of};
 use super::QdrantStore;
@@ -335,7 +335,7 @@ impl QdrantStore {
         filter: &Filter,
         limit: usize,
     ) -> Result<Vec<i64>> {
-        let (indices, values) = sparse_of(text);
+        let (indices, values) = sparse_query_of(text);
         if indices.is_empty() {
             return Ok(Vec::new());
         }

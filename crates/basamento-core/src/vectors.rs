@@ -8,7 +8,7 @@ use rusqlite::{params, Connection, OptionalExtension};
 use crate::error::Result;
 
 /// Metadata keys are part of the contract: the store keeps them, the stages name them.
-pub use crate::contract::{CHUNKING_KEY, DIMENSIONS_KEY, MODEL_KEY};
+pub use crate::contract::{CHUNKING_KEY, DIMENSIONS_KEY, MODEL_KEY, WORDS_BM25, WORDS_KEY};
 
 /// Creates the vector table for `dims` values and the metadata table if they are missing.
 /// The size is recorded the first time; an existing table keeps its size.

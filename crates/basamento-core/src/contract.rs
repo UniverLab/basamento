@@ -183,6 +183,12 @@ pub const CHUNKING_KEY: &str = "chunking";
 /// Key in the metadata that holds the vector size the index was built for.
 pub const DIMENSIONS_KEY: &str = "embedding_dimensions";
 
+/// Key in the metadata that holds the words weighting the index was built with.
+pub const WORDS_KEY: &str = "words_weighting";
+
+/// The words weighting of an index whose sparse vectors use BM25.
+pub const WORDS_BM25: &str = "bm25-1";
+
 /// Counts of what a [`Store`] holds.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct Counts {
