@@ -465,6 +465,7 @@ excepted() {
 FINDINGS=0
 BOOTSTRAP=0
 BOOTSTRAP_USED=0
+ORT_ALLOW_USED=0
 MODEL_IGNORE_USED=0
 # The one ignore the bootstrap change may add: the test that downloads the real model.
 MODEL_IGNORE='#[ignore = "downloads the real model and ONNX Runtime"]'
@@ -526,6 +527,12 @@ guard_allow() {
           [ "$text" = '#[allow(unsafe_code)]' ] && [ "$BOOTSTRAP_USED" -eq 0 ]; then
           BOOTSTRAP_USED=1
           say "guards: bootstrap exception ${file}:${line}: the sqlite-vec registration"
+          continue
+        fi
+        if [ "$BOOTSTRAP" -eq 1 ] && [ "$file" = crates/basamento-core/src/embed/ort_runtime.rs ] &&
+          [ "$text" = '#[allow(unsafe_code)]' ] && [ "$ORT_ALLOW_USED" -eq 0 ]; then
+          ORT_ALLOW_USED=1
+          say "guards: bootstrap exception ${file}:${line}: the check of ONNX Runtime before it is loaded"
           continue
         fi
         finding "$file" "$line" allow "adds an #[allow], #[expect] or coverage exclusion"
