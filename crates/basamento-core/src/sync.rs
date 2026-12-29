@@ -39,6 +39,12 @@ use chunking::passage_bytes;
 /// Index key of the commands the files were read with (see [`crate::commands::Commands::state_text`]).
 pub const PARSE_COMMANDS_KEY: &str = "parse_commands";
 
+/// Index key of the PDF parser version the index was built with (see [`crate::parse::PARSE_VERSION_PDF`]).
+pub const PARSE_VERSION_PDF_KEY: &str = "parse_version_pdf";
+
+/// Index key of the text parser version the index was built with (see [`crate::parse::PARSE_VERSION_TEXT`]).
+pub const PARSE_VERSION_TEXT_KEY: &str = "parse_version_text";
+
 /// How long a sync waits for another sync of the same collection to finish. A watcher
 /// holds this lock only while it updates, so a manual sync waits out a short update.
 const LOCK_WAIT: Duration = Duration::from_secs(30);
@@ -420,6 +426,8 @@ pub fn sync_stages(
     // The commands a file was read with are part of what it was read with: a change of them
     // reads every file again, and so does confirming commands that were pending.
     let state = stages.parser.state();
+    let pdf_version = crate::parse::PARSE_VERSION_PDF.to_string();
+    let text_version = crate::parse::PARSE_VERSION_TEXT.to_string();
     let previous = (
         store.meta_get(MODEL_KEY)?.unwrap_or_default(),
         store.meta_get(CHUNKING_KEY)?.unwrap_or_default(),
@@ -427,6 +435,8 @@ pub fn sync_stages(
     let rebuild = previous.0 != model
         || previous.1 != chunking
         || store.meta_get(PARSE_COMMANDS_KEY)?.unwrap_or_default() != state
+        || store.meta_get(PARSE_VERSION_PDF_KEY)?.as_deref() != Some(pdf_version.as_str())
+        || store.meta_get(PARSE_VERSION_TEXT_KEY)?.as_deref() != Some(text_version.as_str())
         || store.meta_get(WORDS_KEY)?.unwrap_or_default() != WORDS_BM25;
     let stored: HashMap<String, FileRecord> = store
         .files()?
@@ -446,6 +456,8 @@ pub fn sync_stages(
     let keep_previous = !stored.is_empty();
     if !keep_previous {
         store.meta_set(PARSE_COMMANDS_KEY, &state)?;
+        store.meta_set(PARSE_VERSION_PDF_KEY, &pdf_version)?;
+        store.meta_set(PARSE_VERSION_TEXT_KEY, &text_version)?;
     }
     let run = Run {
         stages: *stages,
@@ -470,6 +482,8 @@ pub fn sync_stages(
         totals.add(&sync_batch(&run, &mut io, &batch, &mut skipped)?);
     }
     io.store.meta_set(PARSE_COMMANDS_KEY, &state)?;
+    io.store.meta_set(PARSE_VERSION_PDF_KEY, &pdf_version)?;
+    io.store.meta_set(PARSE_VERSION_TEXT_KEY, &text_version)?;
     Ok(SyncReport {
         files_read: totals.indexed,
         passages: io.store.counts()?.passages,

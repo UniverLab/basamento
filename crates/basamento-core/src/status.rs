@@ -17,7 +17,9 @@ use crate::freshness::count_pending;
 use crate::index::index_file;
 use crate::init::state_dir;
 use crate::migrate::Layout;
+use crate::parse::{PARSE_VERSION_PDF, PARSE_VERSION_TEXT};
 use crate::pipeline::{self, DEFAULT_MODEL};
+use crate::sync::{PARSE_VERSION_PDF_KEY, PARSE_VERSION_TEXT_KEY};
 
 /// Version of the `--json` document.
 pub const JSON_VERSION: u32 = 1;
@@ -377,6 +379,7 @@ fn check_contents(
     }
     check_index_model(config, index, report)?;
     check_chunking(config, index, report)?;
+    check_parse_versions(index, report)?;
     check_pending(root, config, index, report)?;
     check_files(index, report)
 }
@@ -409,6 +412,30 @@ fn check_chunking(config: &Config, index: &dyn Store, report: &mut Report) -> Re
         format!("the index was split with {stored}, but basamento.toml asks for {wanted}"),
         SYNC,
     ));
+    Ok(())
+}
+
+/// The parser versions the index was built with, against this build's. A parser fix means
+/// the next sync reads the files again, so an index built with other versions is out of date.
+fn check_parse_versions(index: &dyn Store, report: &mut Report) -> Result<()> {
+    let wanted_pdf = PARSE_VERSION_PDF.to_string();
+    let wanted_text = PARSE_VERSION_TEXT.to_string();
+    let stored_pdf = index.meta_get(PARSE_VERSION_PDF_KEY)?;
+    let stored_text = index.meta_get(PARSE_VERSION_TEXT_KEY)?;
+    if stored_pdf.as_deref() == Some(wanted_pdf.as_str())
+        && stored_text.as_deref() == Some(wanted_text.as_str())
+    {
+        return Ok(());
+    }
+    let message = match (stored_pdf, stored_text) {
+        (None, _) | (_, None) => "the index records no parser versions yet".to_owned(),
+        (Some(pdf), Some(text)) => format!(
+            "the index was made with parser versions pdf={pdf} text={text}, but this version uses pdf={wanted_pdf} text={wanted_text}"
+        ),
+    };
+    report
+        .problems
+        .push(problem(Verdict::OutOfDate, message, SYNC));
     Ok(())
 }
 

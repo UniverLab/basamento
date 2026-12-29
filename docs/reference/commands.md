@@ -34,6 +34,7 @@ basamento sync
 The collection reads the `.md`, `.txt` and `.pdf` files under its folder and keeps their passages in `.basamento/index.db`. Only what changed is read again:
 
 - A file is read again when its size or modification time changed. If its content is the same after all, nothing else happens.
+- After an update that fixes the parser, the next `sync` reads the files again even when nothing changed. Passages whose text is unchanged keep their vectors.
 - A second `sync` with no changes embeds nothing and says so.
 - A renamed or moved file keeps its vectors: a passage whose text was already embedded for the model is never embedded twice.
 - A file you delete leaves the index on the next `sync`.
@@ -199,6 +200,7 @@ What `status` looks for:
 - No index yet, before the first `sync`: `out of date`, fixed by `sync`.
 - A changed or new file, or a deleted one: `out of date`, fixed by `sync`.
 - An index made with another model, or with other `chunk` settings (`max_passage_chars`, `overlap_chars`, `parent`, `parent_max` or `context`) than `basamento.toml` asks for: `out of date`, fixed by `sync`.
+- An index made with older parser versions than this `basamento` uses: `out of date`, fixed by `sync`.
 - An index made by an older version of Basamento: `out of date`, fixed by `sync`.
 - An index made by a newer version of Basamento: `broken`, fixed by updating `basamento`. The index is readable, so it is not the "cannot be read" case below; it is left untouched.
 - A `basamento.toml` that does not parse, an `embed.model` this version does not support, or an index that cannot be read: `broken`. The fix is named on its line.

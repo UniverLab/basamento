@@ -122,15 +122,49 @@ fn write(root: &Path, rel: &str, text: &str) {
     fs::write(path, text).expect("file written");
 }
 
+/// A parser that reports another version, simulating a parser fix: the parsed text cached
+/// under the old version is not used.
+#[cfg(test)]
+struct Versioned<'a> {
+    inner: &'a dyn Parser,
+    version: Option<u32>,
+}
+
+#[cfg(test)]
+impl Parser for Versioned<'_> {
+    fn parse(&self, rel: &str, bytes: &[u8]) -> std::result::Result<Content, String> {
+        self.inner.parse(rel, bytes)
+    }
+
+    fn version(&self, rel: &str) -> u32 {
+        self.version.unwrap_or_else(|| self.inner.version(rel))
+    }
+}
+
 /// One sync of the default environment through the stage contracts, with counts.
 /// Returns the report, the number of files parsed and the number of passages embedded.
 #[cfg(test)]
 fn sync_counted(root: &Path, embedder: &mut Counting) -> (SyncReport, usize, usize) {
+    sync_counted_with(root, embedder, None)
+}
+
+/// Like [`sync_counted`], with the parser reporting `version` instead of its own: a parser
+/// fix that the parse cache does not hold yet.
+#[cfg(test)]
+fn sync_counted_with(
+    root: &Path,
+    embedder: &mut Counting,
+    version: Option<u32>,
+) -> (SyncReport, usize, usize) {
     let config = config::load_env(root, None).expect("config");
     let runner = pipeline::pdf_runner().expect("runner");
     let base = pipeline::parser(root, &runner);
-    let parser = Counted {
+    let versioned = Versioned {
         inner: base.as_ref(),
+        version,
+    };
+    let parser = Counted {
+        inner: &versioned,
         parses: Cell::new(0),
     };
     let (mut store, _) = pipeline::open_for_sync(&state_dir(root, None)).expect("store");
@@ -186,6 +220,57 @@ fn a_second_sync_with_no_changes_parses_and_embeds_nothing() {
     let (_, parses, embedded) = sync_counted(dir.path(), &mut again);
     assert_eq!(parses, 0, "unchanged files are not parsed");
     assert_eq!(embedded, 0, "unchanged passages are not embedded");
+}
+
+#[test]
+fn a_changed_parser_version_parses_every_file_again() {
+    use basamento_core::parse::PARSE_VERSION_TEXT;
+    use basamento_core::status::{status, Verdict};
+    use basamento_core::sync::PARSE_VERSION_TEXT_KEY;
+
+    let dir = collection();
+    sample_notes(dir.path());
+    let mut embedder = Counting::new();
+    let (first, parses, _) = sync_counted(dir.path(), &mut embedder);
+    assert_eq!(parses, 2);
+    assert!(first.embedded > 0);
+
+    // An older parser version on record: the files did not change, but the next sync
+    // reads them again.
+    {
+        let (mut store, _) = pipeline::open_for_sync(&state_dir(dir.path(), None)).expect("store");
+        store
+            .meta_set(PARSE_VERSION_TEXT_KEY, "0")
+            .expect("version set");
+    }
+    let home = TempDir::new().expect("home");
+    assert_eq!(
+        status(dir.path(), home.path()).verdict(),
+        Verdict::OutOfDate,
+        "an old parser version is out of date, not ready"
+    );
+
+    // The fixed parser reports a new version, which the parse cache does not hold yet.
+    let mut again = Counting::new();
+    let (second, parses, embedded) =
+        sync_counted_with(dir.path(), &mut again, Some(PARSE_VERSION_TEXT + 1));
+    assert_eq!(
+        parses, 2,
+        "every file is parsed again after a parser change"
+    );
+    assert_eq!(embedded, 0, "unchanged passage text comes from the cache");
+    assert_eq!(second.changed, 2);
+    assert_eq!(
+        status(dir.path(), home.path()).verdict(),
+        Verdict::Ready,
+        "the sync records the new versions"
+    );
+
+    let mut steady = Counting::new();
+    let (third, parses, embedded) = sync_counted(dir.path(), &mut steady);
+    assert_eq!(parses, 0, "a further sync parses nothing");
+    assert_eq!(embedded, 0);
+    assert_eq!((third.changed, third.removed), (0, 0));
 }
 
 #[test]
