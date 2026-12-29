@@ -354,6 +354,21 @@ Passages go in batches of 64 texts. `watch` does not send to a remote service: i
 
 `rerank = "cross-encoder/mmarco-mMiniLMv2-L12-H384-v1"` adds a second pass: a cross-encoder reads the question with each of the best `rerank_candidates` results and orders them by its score, with the previous place kept. It reads the passage each result matched: with `[chunk] parent = true` that is the small passage, not the whole parent, and a text longer than the model takes is cut at its end. The model is about 471 MB and runs on this machine; `sync` or `query` says its size and downloads it on first use (`sync` fetches it before it indexes), and the MCP server never downloads it: without the file it answers without the second pass and says so in `notice`. `query --no-rerank` leaves the second pass out for one search. Each result then shows `rerank_score` and `previous_rank` in the JSON. It is off by default.
 
+#### Should you turn rerank on?
+
+If you want better answers, turn `rerank` on first. It needs no other model for the index and no new `sync` of your documents.
+
+On one collection of 259 research papers in PDF, with default settings, recall@5 (the share of questions whose expected page was among the first 5 results) measured:
+
+| Questions | Without rerank | With rerank |
+|---|---|---|
+| 120 machine-generated | 0.79 | 0.89 |
+| 51 written by hand | 0.57 | 0.69 |
+
+On a 6-core, 12-thread desktop CPU (AMD Ryzen 5 7500F), rerank took a median of about 4 seconds per question, about 14 seconds with a single thread; without rerank a question takes well under 0.1 seconds.
+
+Limits: one collection of one subject; some of the generated questions were poor. On the handwritten questions, a larger embedding model with another chunking reached 0.80, and that setup had been picked with most of those questions. Run `basamento eval` with your own questions.
+
 An unknown key, a wrong type or a value that is not accepted stops the command before any work, and the error names the file, the key and the accepted values. The former flat keys (such as `max_passage_chars` at the top level) are refused. A secret is never written in `basamento.toml`: a key such as `api_key` or `url` is refused, and the file names the environment variable that holds it instead, with the key and `_env` (`api_key_env` in `[embed]`, such as `api_key_env = "LAB_KEY"`). The name must be letters, digits and `_`, not starting with a digit. A missing variable is an error that names it, before any text is sent.
 
 `chunk.max_passage_chars` must be above 0, and `chunk.overlap_chars` must be smaller than it. `chunk.strategy` and `chunk.unit` must be one of the values listed; an unknown one stops with a `config` error that lists them. With `provider = "onnx"`, `embed.model` must name a catalogue model or an own model of `[embed.local]`; any other name stops `sync` with a `config` error. With `openai` or `ollama` the name is passed to the service as it is written. Otherwise `sync` stops with a `config` error that names the file. A `query` that checks for changes reads `basamento.toml` to find them, so a broken file stops it with the same `config` error unless `--no-sync` is given. `query` never syncs after `embed.model` changed: it answers from the index, and meaning and hybrid search compare the model with the index (see above).
