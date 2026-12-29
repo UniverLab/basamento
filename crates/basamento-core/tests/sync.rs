@@ -136,6 +136,54 @@ fn an_unreadable_file_is_skipped_with_its_reason_and_the_rest_is_indexed() {
 }
 
 #[test]
+fn the_root_settings_file_is_neither_indexed_nor_reported_as_skipped() {
+    let dir = collection();
+    fs::write(dir.path().join("notes/a.md"), "The gearbox needs oil.\n").expect("note");
+    let report = sync_with(dir.path(), &mut FakeEmbedder::new(), &mut |_| {}).expect("sync");
+    assert!(
+        report.skipped.is_empty(),
+        "root basamento.toml must not be skipped: {:?}",
+        report.skipped
+    );
+    assert_eq!(words_found(dir.path(), "gearbox"), vec!["notes/a.md"]);
+
+    fs::write(dir.path().join("notes/pic.png"), "not a picture\n").expect("unsupported");
+    let report = sync_with(dir.path(), &mut FakeEmbedder::new(), &mut |_| {}).expect("sync");
+    assert_eq!(
+        report.skipped,
+        vec![("notes/pic.png".to_owned(), "unsupported type".to_owned())]
+    );
+
+    fs::write(dir.path().join("notes/basamento.toml"), "x = 1\n").expect("nested settings");
+    let report = sync_with(dir.path(), &mut FakeEmbedder::new(), &mut |_| {}).expect("sync");
+    assert_eq!(report.skipped.len(), 2, "skipped: {:?}", report.skipped);
+    assert!(
+        report
+            .skipped
+            .iter()
+            .any(|(path, reason)| path == "notes/pic.png" && reason == "unsupported type"),
+        "skipped: {:?}",
+        report.skipped
+    );
+    assert!(
+        report
+            .skipped
+            .iter()
+            .any(|(path, reason)| path == "notes/basamento.toml" && reason == "unsupported type"),
+        "a nested basamento.toml is still reported: {:?}",
+        report.skipped
+    );
+    assert!(
+        !report
+            .skipped
+            .iter()
+            .any(|(path, _)| path == "basamento.toml"),
+        "skipped: {:?}",
+        report.skipped
+    );
+}
+
+#[test]
 fn a_zero_passage_limit_is_refused_as_a_config_error_and_no_index_is_written() {
     let dir = collection();
     fs::write(

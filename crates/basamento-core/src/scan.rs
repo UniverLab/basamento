@@ -157,6 +157,9 @@ fn visit(
         return;
     }
     let rel = relative(root, entry.path());
+    if rel == config::CONFIG_FILE {
+        return;
+    }
     if kind_of(entry.path()).is_none() && !has_extension(entry.path(), extra) {
         skipped.push((rel, "unsupported type".to_owned()));
         return;
