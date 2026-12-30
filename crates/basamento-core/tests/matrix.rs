@@ -239,8 +239,8 @@ fn the_json_names_the_winner_and_the_weak_comparison() {
         rows: vec![row],
         winner: Some(0),
     };
-    let json = table::to_json(&outcome);
-    assert_eq!(json["json_version"], 1);
+    let json = table::to_json(&outcome, false);
+    assert_eq!(json["json_version"], 2);
     assert_eq!(json["k"], 5);
     assert_eq!(json["questions"], 10);
     assert_eq!(json["weak"], true);
@@ -532,11 +532,119 @@ fn the_json_names_a_copy_and_only_a_copy() {
         rows: vec![measured, copy],
         winner: Some(0),
     };
-    let json = table::to_json(&outcome);
+    let json = table::to_json(&outcome, false);
     assert!(json["combinations"][0].get("same_as").is_none());
     assert_eq!(
         json["combinations"][1]["same_as"],
         "chunk.strategy=markdown"
     );
-    assert_eq!(json["json_version"], 1);
+    assert_eq!(json["json_version"], 2);
+}
+
+/// A weak outcome whose winner would change the file, for the `--write` refusal tests.
+#[cfg(test)]
+fn weak_outcome_wanting(value: &str, questions: usize, weak: bool) -> Outcome {
+    let mut row = row_labelled(&format!("retrieve.mode={value}"));
+    row.settings = vec![("retrieve.mode".to_owned(), text(value))];
+    Outcome {
+        k: 5,
+        questions,
+        weak,
+        invalid: Vec::new(),
+        rows: vec![row],
+        winner: Some(0),
+    }
+}
+
+#[test]
+fn a_weak_write_with_a_new_winner_is_refused_and_leaves_the_file_alone() {
+    use basamento_core::matrix::cli::{refusal_message, write_refused};
+    let dir = TempDir::new().expect("temp dir");
+    let path = dir.path().join("basamento.toml");
+    fs::write(&path, "").expect("config");
+    let outcome = weak_outcome_wanting("words", 10, true);
+    let before = fs::read(&path).expect("read");
+    let reason = write_refused(dir.path(), &outcome, true, false)
+        .expect("refusal check")
+        .expect("a weak write with a new winner is refused");
+    assert!(reason.contains("10 questions"), "{reason}");
+    assert!(reason.contains("20 more needed to reach 30"), "{reason}");
+    assert!(reason.contains("--force"), "{reason}");
+    assert_eq!(refusal_message(&outcome), reason);
+    assert_eq!(
+        fs::read(&path).expect("read"),
+        before,
+        "the file is byte for byte unchanged"
+    );
+}
+
+#[test]
+fn force_writes_a_weak_winner() {
+    use basamento_core::matrix::cli::{write_refused, write_winner as save};
+    let dir = TempDir::new().expect("temp dir");
+    let path = dir.path().join("basamento.toml");
+    fs::write(&path, "").expect("config");
+    let outcome = weak_outcome_wanting("words", 10, true);
+    assert!(
+        write_refused(dir.path(), &outcome, true, true)
+            .expect("refusal check")
+            .is_none(),
+        "--force writes anyway"
+    );
+    assert!(
+        save(dir.path(), &outcome).expect("write").is_some(),
+        "a new winner is saved"
+    );
+    let saved = fs::read_to_string(&path).expect("read");
+    assert!(saved.contains("words"), "{saved}");
+}
+
+#[test]
+fn thirty_questions_write_without_force() {
+    use basamento_core::matrix::cli::write_refused;
+    let dir = TempDir::new().expect("temp dir");
+    fs::write(dir.path().join("basamento.toml"), "").expect("config");
+    let outcome = weak_outcome_wanting("words", 30, false);
+    assert!(
+        write_refused(dir.path(), &outcome, true, false)
+            .expect("refusal check")
+            .is_none(),
+        "30 questions are not weak"
+    );
+}
+
+#[test]
+fn a_weak_write_with_the_current_winner_is_not_refused() {
+    use basamento_core::matrix::cli::{write_refused, write_winner as save};
+    let dir = TempDir::new().expect("temp dir");
+    let path = dir.path().join("basamento.toml");
+    fs::write(&path, "").expect("config");
+    // The defaults already hold `retrieve.mode = "hybrid"`.
+    let outcome = weak_outcome_wanting("hybrid", 10, true);
+    assert!(
+        write_refused(dir.path(), &outcome, true, false)
+            .expect("refusal check")
+            .is_none(),
+        "there is nothing to save"
+    );
+    assert!(
+        save(dir.path(), &outcome).expect("write").is_none(),
+        "the winner is already what the file holds"
+    );
+    assert_eq!(
+        fs::read_to_string(&path).expect("read"),
+        "",
+        "the file is unchanged"
+    );
+}
+
+#[test]
+fn the_json_says_whether_the_winner_was_written() {
+    let outcome = weak_outcome_wanting("words", 10, true);
+    let written = table::to_json(&outcome, true);
+    assert_eq!(written["json_version"], 2);
+    assert_eq!(written["written"], true);
+    let refused = table::to_json(&outcome, false);
+    assert_eq!(refused["json_version"], 2);
+    assert_eq!(refused["written"], false);
 }

@@ -228,13 +228,17 @@ enum Command {
         /// With --matrix: save the winner's settings into basamento.toml
         #[arg(long, requires = "matrix")]
         write: bool,
+        /// With --write: save the winner even when fewer than 30 questions make the
+        /// comparison weak
+        #[arg(long, requires = "write")]
+        force: bool,
         /// Run the questions over two environments and report the difference: `local` is the
         /// settings outside any environment. Changes neither index.
         #[arg(
             long,
             value_names = ["A", "B"],
             num_args = 2,
-            conflicts_with_all = ["failures", "min_recall", "matrix", "env", "max_combinations", "write"]
+            conflicts_with_all = ["failures", "min_recall", "matrix", "env", "max_combinations", "write", "force"]
         )]
         compare: Option<Vec<String>>,
         /// With --compare: compare indexes that were not built alike, and say what differs
@@ -438,6 +442,7 @@ fn run(command: Command) -> Result<ExitCode> {
             matrix,
             max_combinations,
             write,
+            force,
             compare,
             allow_different,
             max_drop,
@@ -451,6 +456,7 @@ fn run(command: Command) -> Result<ExitCode> {
                     json,
                     max_combinations,
                     write,
+                    force,
                 };
                 matrix_cmd::cmd_matrix(options, env.as_deref()).map(|()| ExitCode::SUCCESS)
             } else {

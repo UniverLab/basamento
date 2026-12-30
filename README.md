@@ -83,7 +83,7 @@ A recipe is one set of pieces. You list the values to try under `[eval.matrix]` 
    basamento eval --matrix --write
    ```
 
-   It measures the combinations listed under `[eval.matrix]` (see [Compare recipes](#compare-recipes)) and, with `--write`, saves the winner into `basamento.toml`. Without `[eval.matrix]` it measures the current recipe only and says so. The settings and the measures are explained in [commands](docs/reference/commands.md) and [configuration](docs/reference/config.md).
+   It measures the combinations listed under `[eval.matrix]` (see [Compare recipes](#compare-recipes)) and, with `--write`, saves the winner into `basamento.toml`. With fewer than 30 questions `--write` refuses and exits 1, leaving the file unchanged; I add `--force` when I trust the comparison anyway. Without `[eval.matrix]` it measures the current recipe only and says so. The settings and the measures are explained in [commands](docs/reference/commands.md) and [configuration](docs/reference/config.md).
 
 6. **Ask a question or connect an agent.** Run:
 

@@ -606,3 +606,17 @@ fn by_document_words_lists_each_document_once() {
     assert_ne!(results[0]["file"], results[1]["file"]);
     assert!(results[0].get("rerank_score").is_none());
 }
+
+#[test]
+fn force_without_write_is_refused_by_the_parser() {
+    let dir = TempDir::new().expect("temp dir");
+    // No collection is needed: the argument parser refuses before anything runs.
+    let output = run(dir.path(), &["eval", "--matrix", "--force"]);
+    assert!(!output.status.success());
+    assert_eq!(output.status.code(), Some(2));
+    assert!(
+        stderr(&output).contains("--write"),
+        "stderr: {}",
+        stderr(&output)
+    );
+}

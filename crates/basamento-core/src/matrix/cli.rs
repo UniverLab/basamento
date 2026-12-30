@@ -5,7 +5,7 @@ use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use super::{plan, run, table, Deps, Outcome, Plan};
+use super::{plan, run, table, Deps, Outcome, Plan, WEAK_BELOW};
 use crate::config::{self, Embed, Retrieve};
 use crate::embed::{load_for_collection, Embedder};
 use crate::error::Result;
@@ -107,7 +107,7 @@ pub fn write_winner(root: &Path, outcome: &Outcome) -> Result<Option<String>> {
     let Some(row) = outcome.rows.get(index) else {
         return Ok(None);
     };
-    if winner_is_current(root, &row.settings)? {
+    if settings_are_current(root, &row.settings)? {
         return Ok(None);
     }
     super::write::write_winner(&root.join(config::CONFIG_FILE), &row.settings)?;
@@ -116,9 +116,21 @@ pub fn write_winner(root: &Path, outcome: &Outcome) -> Result<Option<String>> {
     Ok(Some(super::grid::label(&row.settings)))
 }
 
+/// Whether `--write` would leave the file alone: no winner, or the winner already matches
+/// the file (an empty matrix always matches, since it measures the current recipe).
+pub fn winner_is_current(root: &Path, outcome: &Outcome) -> Result<bool> {
+    let Some(index) = outcome.winner else {
+        return Ok(true);
+    };
+    let Some(row) = outcome.rows.get(index) else {
+        return Ok(true);
+    };
+    settings_are_current(root, &row.settings)
+}
+
 /// Whether `settings` already match the file: applying them to the current settings changes
 /// nothing (an empty matrix always matches, since it measures the current recipe).
-fn winner_is_current(root: &Path, settings: &[super::grid::Setting]) -> Result<bool> {
+fn settings_are_current(root: &Path, settings: &[super::grid::Setting]) -> Result<bool> {
     if settings.is_empty() {
         return Ok(true);
     }
@@ -136,11 +148,42 @@ fn winner_is_current(root: &Path, settings: &[super::grid::Setting]) -> Result<b
     Ok(combo.config == base)
 }
 
-/// The table or the JSON document of `outcome`, as the command prints it.
+/// Why `eval --matrix --write` must leave `basamento.toml` alone: a weak comparison
+/// (fewer than `WEAK_BELOW` questions) whose winner would change the file needs `--force`
+/// to be saved. Returns the refusal to print, or `None` when the write may proceed (or
+/// there is nothing to save, including a winner the file already holds).
+pub fn write_refused(
+    root: &Path,
+    outcome: &Outcome,
+    write: bool,
+    force: bool,
+) -> Result<Option<String>> {
+    if !write || force || !outcome.weak {
+        return Ok(None);
+    }
+    if winner_is_current(root, outcome)? {
+        return Ok(None);
+    }
+    Ok(Some(refusal_message(outcome)))
+}
+
+/// The refusal of a weak `--write`: how many questions were asked, how many more reaching
+/// `WEAK_BELOW` takes, and that `--force` writes anyway.
 #[must_use]
-pub fn rendered(outcome: &Outcome, json: bool) -> String {
+pub fn refusal_message(outcome: &Outcome) -> String {
+    let missing = WEAK_BELOW.saturating_sub(outcome.questions);
+    format!(
+        "refusing: {} questions, {missing} more needed to reach {WEAK_BELOW}; rerun with --force to write anyway",
+        outcome.questions
+    )
+}
+
+/// The table or the JSON document of `outcome`, as the command prints it. `written` says
+/// whether `--write` saved the winner, for the `--json` document.
+#[must_use]
+pub fn rendered(outcome: &Outcome, json: bool, written: bool) -> String {
     if json {
-        table::to_json(outcome).to_string()
+        table::to_json(outcome, written).to_string()
     } else {
         table::render(outcome)
     }

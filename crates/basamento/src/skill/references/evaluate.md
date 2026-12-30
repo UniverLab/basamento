@@ -77,6 +77,6 @@ Each combination is built in a temporary index under `.basamento/matrix/`. The c
 - Query times depend on the machine. Compare times only from one machine, and say so when you report them.
 - Recall is the share of expected sources found in the first k results. MRR is the mean of 1 divided by the rank of the first relevant result. nDCG rewards relevant results that rank higher.
 
-To keep the winner, add `--write`: it saves the winner's settings into `basamento.toml`, keeping the comments. Use it only when the user agrees. `--json` prints every row, with `json_version`, `k`, `questions`, `weak`, `invalid` and `combinations`.
+To keep the winner, add `--write`: it saves the winner's settings into `basamento.toml`, keeping the comments. Use it only when the user agrees. With fewer than 30 questions `--write` refuses: it prints the table, leaves `basamento.toml` unchanged and exits 1; add `--force` to write anyway. `--json` prints every row, with `json_version`, `k`, `questions`, `weak`, `written`, `invalid` and `combinations`.
 
 Then confirm the choice on the holdout: `basamento eval --set eval/holdout.jsonl`.

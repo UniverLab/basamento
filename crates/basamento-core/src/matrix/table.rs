@@ -6,7 +6,7 @@ use super::{Outcome, Row, WEAK_BELOW};
 use crate::matrix::grid::{label, Invalid};
 
 /// Version of the `--json` document of a matrix. Bump it only when the shape changes.
-pub const JSON_VERSION: u64 = 1;
+pub const JSON_VERSION: u64 = 2;
 
 /// The matrix as text: the warnings, the refused combinations, then the ordered table.
 #[must_use]
@@ -90,14 +90,15 @@ fn millis(value: Option<f64>) -> String {
     value.map_or_else(|| "-".to_owned(), |ms| format!("{ms:.1}"))
 }
 
-/// The `--json` document of a matrix.
+/// The `--json` document of a matrix. `written` says whether `--write` saved the winner.
 #[must_use]
-pub fn to_json(outcome: &Outcome) -> Value {
+pub fn to_json(outcome: &Outcome, written: bool) -> Value {
     json!({
         "json_version": JSON_VERSION,
         "k": outcome.k,
         "questions": outcome.questions,
         "weak": outcome.weak,
+        "written": written,
         "invalid": outcome.invalid.iter().map(invalid_json).collect::<Vec<_>>(),
         "combinations": outcome
             .rows

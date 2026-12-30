@@ -24,10 +24,13 @@ pub struct MatrixOptions {
     pub json: bool,
     pub max_combinations: Option<usize>,
     pub write: bool,
+    pub force: bool,
 }
 
 pub fn cmd_matrix(options: MatrixOptions, env: Option<&str>) -> Result<()> {
-    use basamento_core::matrix::cli::{describe, rendered, run_command, write_winner, Request};
+    use basamento_core::matrix::cli::{
+        describe, rendered, run_command, write_refused, write_winner, Request,
+    };
     let root = collection_root(&cwd()?)?;
     // Loading the settings refuses an unknown environment, with the names that exist.
     basamento_core::config::load_env(&root, env)?;
@@ -56,12 +59,18 @@ pub fn cmd_matrix(options: MatrixOptions, env: Option<&str>) -> Result<()> {
         &mut ask,
     )?;
     shown?;
+    // A weak `--write` leaves the file alone unless `--force` says otherwise. A winner the
+    // file already holds is not a write, so it still says nothing changed.
+    if let Some(reason) = write_refused(&root, &outcome, options.write, options.force)? {
+        out_line(rendered(&outcome, options.json, false))?;
+        return Err(Error::Eval(reason));
+    }
     let saved = if options.write {
         write_winner(&root, &outcome)?
     } else {
         None
     };
-    out_line(rendered(&outcome, options.json))?;
+    out_line(rendered(&outcome, options.json, saved.is_some()))?;
     if let Some(line) = write_line(
         saved.as_deref(),
         options.json,
@@ -94,6 +103,48 @@ fn write_line(
 #[cfg(test)]
 mod tests {
     use super::write_line;
+    use basamento_core::matrix::cli::{refusal_message, write_refused};
+    use basamento_core::matrix::{Outcome, WEAK_BELOW};
+
+    /// A weak outcome with nothing to save, so the refusal check never reads a file.
+    #[cfg(test)]
+    fn outcome(weak: bool) -> Outcome {
+        Outcome {
+            k: 5,
+            questions: if weak { 10 } else { 30 },
+            weak,
+            invalid: Vec::new(),
+            rows: Vec::new(),
+            winner: None,
+        }
+    }
+
+    #[test]
+    fn refusal_names_the_counts_and_force() {
+        let message = refusal_message(&outcome(true));
+        assert!(message.contains("10 questions"), "{message}");
+        assert!(message.contains("20 more needed to reach 30"), "{message}");
+        assert!(message.contains("--force"), "{message}");
+        assert_eq!(WEAK_BELOW, 30, "one constant marks a weak comparison");
+    }
+
+    #[test]
+    fn no_write_force_strength_or_winner_to_save_is_never_refused() {
+        let dir = tempfile::TempDir::new().expect("temp dir");
+        let root = dir.path();
+        for (write, force, weak) in [
+            (false, false, true),
+            (true, true, true),
+            (true, false, false),
+        ] {
+            let refused = write_refused(root, &outcome(weak), write, force).expect("refusal check");
+            assert!(refused.is_none(), "write={write} force={force} weak={weak}");
+        }
+        // A weak `--write` with no winner has nothing to save, so it is not refused either.
+        assert!(write_refused(root, &outcome(true), true, false)
+            .expect("refusal check")
+            .is_none());
+    }
 
     #[test]
     fn saved_winner_names_its_settings_in_text() {
