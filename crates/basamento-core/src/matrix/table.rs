@@ -42,6 +42,16 @@ pub fn render(outcome: &Outcome) -> String {
     for (index, row) in outcome.rows.iter().enumerate() {
         text.push_str(&row_line(outcome.winner == Some(index), width, row));
     }
+    if outcome.rows.len() == 1
+        && outcome
+            .rows
+            .first()
+            .is_some_and(|row| row.settings.is_empty())
+    {
+        text.push_str(
+            "no [eval.matrix]: measured the current recipe only, so nothing is compared. To compare, add e.g.:\n[eval.matrix]\n\"chunk.strategy\" = [\"markdown\", \"fixed\"]\n\"retrieve.mode\" = [\"words\", \"hybrid\"]\n",
+        );
+    }
     text
 }
 

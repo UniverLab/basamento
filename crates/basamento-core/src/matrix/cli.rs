@@ -2,6 +2,7 @@
 //! the matrix and describes the plan before it starts.
 
 use std::cell::RefCell;
+use std::collections::BTreeMap;
 use std::path::Path;
 
 use super::{plan, run, table, Deps, Outcome, Plan};
@@ -94,6 +95,8 @@ pub fn describe(plan: &Plan) -> String {
 }
 
 /// Saves the winner's settings into the `basamento.toml` of `root`, then checks that it still reads.
+/// When the winner is already what the file holds (including an empty matrix, which measures the
+/// current recipe), nothing is written and `None` is returned, so the caller says so.
 pub fn write_winner(root: &Path, outcome: &Outcome) -> Result<Option<String>> {
     let Some(index) = outcome.winner else {
         return Ok(None);
@@ -101,10 +104,33 @@ pub fn write_winner(root: &Path, outcome: &Outcome) -> Result<Option<String>> {
     let Some(row) = outcome.rows.get(index) else {
         return Ok(None);
     };
+    if winner_is_current(root, &row.settings)? {
+        return Ok(None);
+    }
     super::write::write_winner(&root.join(config::CONFIG_FILE), &row.settings)?;
     config::load(root)?;
     // The row's label also names the PDF reader it read with, which is not written.
     Ok(Some(super::grid::label(&row.settings)))
+}
+
+/// Whether `settings` already match the file: applying them to the current settings changes
+/// nothing (an empty matrix always matches, since it measures the current recipe).
+fn winner_is_current(root: &Path, settings: &[super::grid::Setting]) -> Result<bool> {
+    if settings.is_empty() {
+        return Ok(true);
+    }
+    let base = config::load(root)?;
+    let matrix: BTreeMap<String, Vec<toml::Value>> = settings
+        .iter()
+        .map(|(key, value)| (key.clone(), vec![value.clone()]))
+        .collect();
+    let grid = super::grid::expand(&root.join(config::CONFIG_FILE), &base, &matrix)?;
+    let Some(combo) = grid.valid.first() else {
+        return Ok(false);
+    };
+    let mut base = base;
+    base.eval = crate::config::Eval::default();
+    Ok(combo.config == base)
 }
 
 /// The table or the JSON document of `outcome`, as the command prints it.

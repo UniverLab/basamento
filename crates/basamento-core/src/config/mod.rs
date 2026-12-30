@@ -101,7 +101,10 @@ pub const TEMPLATE: &str = "\
 # rerank = \"none\"                  # none, or a cross-encoder model that reads the best results again
 # rerank_candidates = 50           # how many results of the chosen mode the second pass reads, 5 to 200
 
-[eval]                           # no keys yet
+[eval]
+# [eval.matrix]
+# \"chunk.strategy\" = [\"markdown\", \"fixed\"]
+# \"retrieve.mode\" = [\"words\", \"hybrid\"]
 
 # Environments replace [source] or [store] (or both) when `--env NAME` is given.
 # Each one keeps its own index. The whole section is replaced; `type` is required.

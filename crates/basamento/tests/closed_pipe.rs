@@ -6,14 +6,25 @@ use std::path::Path;
 use std::process::{Command, Output, Stdio};
 
 use basamento_core::embed::fake::FakeEmbedder;
+use basamento_core::embed::{DIMENSIONS, MODEL_ID};
 use tempfile::TempDir;
 
 /// A collection whose one note is indexed through the library with the fake embedder, so no
-/// model is downloaded.
+/// model is downloaded. The binary's `sync` would download the real onnx model, which tests
+/// never do: the collection instead names a remote provider on this machine with the same
+/// model and size, so the binary builds its embedder without the network and finds nothing
+/// new to embed.
 #[cfg(test)]
 fn collection_with_note(note: &str) -> TempDir {
     let dir = TempDir::new().expect("temp dir");
     basamento_core::init(dir.path()).expect("init");
+    fs::write(
+        dir.path().join("basamento.toml"),
+        format!(
+            "[embed]\nprovider = \"openai\"\nmodel = \"{MODEL_ID}\"\nbase_url = \"http://localhost:11434\"\ndimensions = {DIMENSIONS}\n"
+        ),
+    )
+    .expect("config written");
     fs::create_dir_all(dir.path().join("notes")).expect("notes folder");
     fs::write(dir.path().join("notes/a.md"), note).expect("note written");
     basamento_core::sync_with(dir.path(), &mut FakeEmbedder::new(), &mut |_| {}).expect("sync");

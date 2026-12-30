@@ -66,8 +66,63 @@ pub fn cmd_matrix(options: MatrixOptions, env: Option<&str>) -> Result<()> {
         None
     };
     out_line(rendered(&outcome, options.json))?;
-    if let (Some(label), false) = (saved, options.json) {
-        out_line(format_args!("saved to basamento.toml: {label}"))?;
+    if let Some(line) = write_line(
+        saved.as_deref(),
+        options.json,
+        options.write,
+        outcome.winner,
+    ) {
+        out_line(line)?;
     }
     Ok(())
+}
+
+/// The line printed after the table: what `--write` saved, or that nothing changed because
+/// the file already holds the winner. JSON output and runs without `--write` stay silent,
+/// as does a run with no winner.
+fn write_line(
+    saved: Option<&str>,
+    json: bool,
+    write: bool,
+    winner: Option<usize>,
+) -> Option<String> {
+    match (saved, json) {
+        (Some(label), false) => Some(format!("saved to basamento.toml: {label}")),
+        (None, false) if write && winner.is_some() => {
+            Some("nothing changed: basamento.toml already holds the winner".to_owned())
+        }
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::write_line;
+
+    #[test]
+    fn saved_winner_names_its_settings_in_text() {
+        assert_eq!(
+            write_line(Some("retrieve.mode=hybrid"), false, true, Some(0)).as_deref(),
+            Some("saved to basamento.toml: retrieve.mode=hybrid")
+        );
+    }
+
+    #[test]
+    fn write_with_nothing_to_save_says_so_in_text() {
+        assert_eq!(
+            write_line(None, false, true, Some(0)).as_deref(),
+            Some("nothing changed: basamento.toml already holds the winner")
+        );
+    }
+
+    #[test]
+    fn json_and_no_write_and_no_winner_stay_silent() {
+        assert_eq!(
+            write_line(Some("retrieve.mode=hybrid"), true, true, Some(0)),
+            None
+        );
+        assert_eq!(write_line(None, true, true, Some(0)), None);
+        assert_eq!(write_line(None, false, false, Some(0)), None);
+        assert_eq!(write_line(None, false, true, None), None);
+    }
 }

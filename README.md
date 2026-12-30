@@ -69,13 +69,21 @@ A recipe is one set of pieces. You list the values to try under `[eval.matrix]` 
    {"query": "how often do I check the balance", "expected_sources": [{"path": "notes/scale.md", "heading": "Calibration"}]}
    ```
 
-5. **Compare the recipes.** Run:
+5. **Compare the recipes.** Add the values to try to `basamento.toml`:
+
+   ```toml
+   [eval.matrix]
+   "chunk.strategy" = ["markdown", "fixed"]
+   "retrieve.mode" = ["words", "hybrid"]
+   ```
+
+   Run:
 
    ```sh
    basamento eval --matrix --write
    ```
 
-   It measures the combinations listed under `[eval.matrix]` (see [Compare recipes](#compare-recipes)) and, with `--write`, saves the winner into `basamento.toml`. The settings and the measures are explained in [commands](docs/reference/commands.md) and [configuration](docs/reference/config.md).
+   It measures the combinations listed under `[eval.matrix]` (see [Compare recipes](#compare-recipes)) and, with `--write`, saves the winner into `basamento.toml`. Without `[eval.matrix]` it measures the current recipe only and says so. The settings and the measures are explained in [commands](docs/reference/commands.md) and [configuration](docs/reference/config.md).
 
 6. **Ask a question or connect an agent.** Run:
 

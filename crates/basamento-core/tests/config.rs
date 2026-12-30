@@ -41,6 +41,25 @@ fn template_offers_a_page_script_for_ocr() {
 }
 
 #[test]
+fn template_matrix_example_parses_once_uncommented() {
+    let uncommented = TEMPLATE
+        .replace("# [eval.matrix]", "[eval.matrix]")
+        .replace(
+            "# \"chunk.strategy\" = [\"markdown\", \"fixed\"]",
+            "\"chunk.strategy\" = [\"markdown\", \"fixed\"]",
+        )
+        .replace(
+            "# \"retrieve.mode\" = [\"words\", \"hybrid\"]",
+            "\"retrieve.mode\" = [\"words\", \"hybrid\"]",
+        );
+    assert!(uncommented != TEMPLATE);
+    let dir = write_config(&uncommented);
+    let loaded = config::load(dir.path()).expect("uncommented example is valid");
+    assert!(loaded.eval.matrix.contains_key("chunk.strategy"));
+    assert!(loaded.eval.matrix.contains_key("retrieve.mode"));
+}
+
+#[test]
 fn template_names_the_four_source_types() {
     assert!(TEMPLATE.contains(
         "# type = \"local\"                  # local, s3, azblob or gdrive; see docs/reference/config.md"

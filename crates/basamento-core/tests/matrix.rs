@@ -290,6 +290,76 @@ fn the_table_prints_every_label_in_full() {
 }
 
 #[test]
+fn a_missing_matrix_says_so_with_an_example() {
+    let mut row = row_labelled("parse.pdf=pdf-extract");
+    row.settings = Vec::new();
+    let outcome = Outcome {
+        k: 5,
+        questions: 10,
+        weak: true,
+        invalid: Vec::new(),
+        rows: vec![row],
+        winner: Some(0),
+    };
+    let text = render(&outcome);
+    assert!(text.contains("no [eval.matrix]"), "{text}");
+    assert!(text.contains("nothing is compared"), "{text}");
+    assert!(
+        text.contains("\"chunk.strategy\" = [\"markdown\", \"fixed\"]"),
+        "{text}"
+    );
+    assert!(
+        text.contains("\"retrieve.mode\" = [\"words\", \"hybrid\"]"),
+        "{text}"
+    );
+}
+
+#[test]
+fn write_with_no_matrix_saves_nothing() {
+    use basamento_core::matrix::cli::write_winner as save;
+    let dir = TempDir::new().expect("temp dir");
+    fs::write(dir.path().join("basamento.toml"), "").expect("config");
+    let mut row = row_labelled("parse.pdf=pdf-extract");
+    row.settings = Vec::new();
+    let outcome = Outcome {
+        k: 5,
+        questions: 10,
+        weak: true,
+        invalid: Vec::new(),
+        rows: vec![row],
+        winner: Some(0),
+    };
+    assert!(save(dir.path(), &outcome).expect("write").is_none());
+    assert_eq!(
+        fs::read_to_string(dir.path().join("basamento.toml")).expect("read"),
+        ""
+    );
+}
+
+#[test]
+fn write_when_the_winner_is_the_current_recipe_saves_nothing() {
+    use basamento_core::matrix::cli::write_winner as save;
+    let dir = TempDir::new().expect("temp dir");
+    fs::write(dir.path().join("basamento.toml"), "").expect("config");
+    // The defaults already hold `retrieve.mode = "hybrid"`.
+    let mut row = row_labelled("retrieve.mode=hybrid parse.pdf=pdf-extract");
+    row.settings = vec![("retrieve.mode".to_owned(), text("hybrid"))];
+    let outcome = Outcome {
+        k: 5,
+        questions: 10,
+        weak: true,
+        invalid: Vec::new(),
+        rows: vec![row],
+        winner: Some(0),
+    };
+    assert!(save(dir.path(), &outcome).expect("write").is_none());
+    assert_eq!(
+        fs::read_to_string(dir.path().join("basamento.toml")).expect("read"),
+        ""
+    );
+}
+
+#[test]
 fn the_settings_column_is_never_narrower_than_its_header() {
     let outcome = Outcome {
         k: 5,
