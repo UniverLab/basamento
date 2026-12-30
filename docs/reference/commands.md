@@ -204,7 +204,7 @@ What `status` looks for:
 - An index made by an older version of Basamento: `out of date`, fixed by `sync`.
 - An index made by a newer version of Basamento: `broken`, fixed by updating `basamento`. The index is readable, so it is not the "cannot be read" case below; it is left untouched.
 - A `basamento.toml` that does not parse, an `embed.model` this version does not support, or an index that cannot be read: `broken`. The fix is named on its line.
-- Files that were skipped, with the reason, and files that produced no passages (empty ones, for example): listed, but they do not change the verdict, which stays `ready`.
+- Files that were skipped, with the reason, and files that produced no passages (empty ones, for example): listed, but they do not change the verdict, which stays `ready`. The questions file `eval/qa.jsonl` at the collection root is not listed here either.
 - Files whose YAML block could not be read: listed with a count, as `N with an unreadable YAML block: indexed without fields`. They are indexed, so they do not change the verdict either; their fields are simply missing from `--where`.
 - Commands in `[parse]` that you have not confirmed yet: `commands not confirmed, so files they read are left out of search`, fixed by `sync`. The verdict stays `ready`; the files they read wait for that confirmation (see [Other formats and scanned PDFs](config.md#other-formats-and-scanned-pdfs)).
 
