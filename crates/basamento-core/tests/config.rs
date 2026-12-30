@@ -161,10 +161,18 @@ fn an_unknown_environment_lists_the_names_that_exist() {
         "[env.laptop.source]\ntype = \"local\"\n[env.prod.source]\ntype = \"local\"\n",
     );
     match config::load_env(dir.path(), Some("staging")) {
-        Err(Error::Config { message, .. }) => {
-            assert!(message.contains("laptop, prod"), "{message}")
+        Err(Error::UnknownEnv { name, known }) => {
+            assert_eq!(name, "staging");
+            let message = Error::UnknownEnv { name, known }.to_string();
+            assert!(
+                message.contains("no environment named staging"),
+                "{message}"
+            );
+            assert!(message.contains("laptop, prod"), "{message}");
+            assert!(!message.contains("Fix that line"), "{message}");
+            assert!(!message.contains("delete the file"), "{message}");
         }
-        other => panic!("expected a config error, got {other:?}"),
+        other => panic!("expected an unknown-environment error, got {other:?}"),
     }
 }
 

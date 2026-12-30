@@ -16,7 +16,7 @@ use basamento_core::contract::Store;
 use basamento_core::embed::fake::FakeEmbedder;
 use basamento_core::embed::{Embedder, DIMENSIONS};
 use basamento_core::error::Error;
-use basamento_core::eval;
+use basamento_core::eval::{self, QA_FILE};
 use basamento_core::filter::Filter;
 use basamento_core::index::index_file;
 use basamento_core::init::state_dir;
@@ -254,7 +254,7 @@ fn a_collection_runs_on_postgres_without_an_index_file() -> TestResult {
     assert_eq!(meaning[0].entry.file, "notes/lathe.md");
 
     let qa = "{\"query\":\"lathe belt\",\"expected_sources\":[{\"path\":\"notes/lathe.md\"}]}\n";
-    let scored = eval::run_in(root, None, qa, 3, &mut embedder, None)?;
+    let scored = eval::run_in(root, None, QA_FILE, qa, 3, &mut embedder, None)?;
     eval::require_recall(&scored, 1.0)?;
 
     let mut registry = Registry::load(&root.join("registry.toml"))?;

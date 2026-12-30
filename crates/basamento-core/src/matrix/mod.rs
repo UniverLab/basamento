@@ -131,10 +131,12 @@ pub struct Deps<'a> {
 }
 
 /// Expands the matrix and checks it: the count limit, the questions and an up-to-date
-/// collection. Nothing is built yet.
+/// collection. `source` names the questions file `qa` was read from, for messages.
+/// Nothing is built yet.
 pub fn plan(
     root: &Path,
     env: Option<&str>,
+    source: &str,
     qa: &str,
     matrix: &BTreeMap<String, Vec<Value>>,
     max_combinations: Option<usize>,
@@ -146,7 +148,7 @@ pub fn plan(
             "the matrix has {count} combinations, more than {LIMIT}: pass --max-combinations {count} to run them all"
         )));
     }
-    let questions = eval::parse_qa(qa)?;
+    let questions = eval::parse_qa(source, qa)?;
     if freshness::pending_in(root, env)? != 0 {
         return Err(Error::Eval(
             "the collection has changes that are not in its index: run `sync` before a matrix"

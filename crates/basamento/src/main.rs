@@ -641,6 +641,19 @@ fn cmd_status(json: bool, env: Option<&str>) -> Result<ExitCode> {
     Ok(ExitCode::from(report.exit_code()))
 }
 
+/// Whether every searchable collection of `selection` holds no passages in `env`. A
+/// collection whose index cannot be opened is not counted as empty: it already has a problem.
+fn index_is_empty(selection: &[(String, std::path::PathBuf)], env: Option<&str>) -> bool {
+    selection
+        .iter()
+        .filter(|(_, folder)| folder.is_dir())
+        .all(|(_, folder)| {
+            basamento_core::pipeline::open_collection_store(folder, env)
+                .and_then(|store| store.counts())
+                .is_ok_and(|counts| counts.passages == 0)
+        })
+}
+
 fn cmd_query(search: &Search) -> Result<ExitCode> {
     let registry = load_registry()?;
     let selection = collections::select(&registry, &search.names, search.all, &cwd()?)?;
@@ -706,7 +719,11 @@ fn cmd_query(search: &Search) -> Result<ExitCode> {
             _ => out_line(to_json(&search.text, mode, &answer))?,
         }
     } else if !failed {
-        print_hits(&answer.hits, &search.text)?;
+        print_hits(
+            &answer.hits,
+            &search.text,
+            index_is_empty(&selection, search.env.as_deref()),
+        )?;
     }
     for (collection, field) in &answer.missing_fields {
         err_line(format_args!("basamento: {collection}: no document has the field `{field}`, so no passage matches it"));
@@ -758,6 +775,7 @@ fn cmd_eval(
 ) -> Result<()> {
     let root = collection_root(&cwd()?)?;
     check_env([root.as_path()], env)?;
+    let source = compare_cmd::qa_source(set.as_ref());
     let qa = compare_cmd::read_qa(&root, set)?;
     let mut progress = ProgressPrinter::default();
     let config = basamento_core::config::load_env(&root, env)?;
@@ -767,7 +785,15 @@ fn cmd_eval(
     let reranker = rerank::for_command(&root, &config.retrieve, false, &mut |event| {
         progress.print(&event);
     })?;
-    let report = eval::run_in(&root, env, &qa, k, embedder.as_mut(), reranker.as_deref())?;
+    let report = eval::run_in(
+        &root,
+        env,
+        &source,
+        &qa,
+        k,
+        embedder.as_mut(),
+        reranker.as_deref(),
+    )?;
     if let Some(min) = min_recall {
         eval::require_recall(&report, min)?;
     }

@@ -83,9 +83,12 @@ pub fn location(passage: &Passage) -> String {
     }
 }
 
-/// The passages of a search, numbered and cited, or the words that matched none.
-pub fn print_hits(hits: &[CollectionHit], text: &str) -> Result<()> {
+/// The passages of a search, numbered and cited, or why nothing matched.
+pub fn print_hits(hits: &[CollectionHit], text: &str, empty: bool) -> Result<()> {
     if hits.is_empty() {
+        if empty {
+            return out_line(format_args!("The collection is empty, so nothing matches {text:?}. Run `basamento sync` to index the Markdown, text and PDF files in the folder."));
+        }
         return out_line(format_args!("No passage contains {text:?}. Try other words, or run `basamento sync` if you changed the notes."));
     }
     for (n, item) in hits.iter().enumerate() {

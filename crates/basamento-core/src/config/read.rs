@@ -48,7 +48,8 @@ pub struct File {
 
 /// Checks the text of `basamento.toml`. `path` names the file in every refusal.
 pub fn parse(path: &Path, text: &str) -> Result<File> {
-    let table: Table = toml::from_str(text).map_err(|err| fail(path, err.message()))?;
+    let table: Table =
+        toml::from_str(text).map_err(|err| fail(path, syntax_message(text, &err)))?;
     let mut top: Vec<&str> = SECTIONS.to_vec();
     top.push("env");
     check_keys(path, "the top level", &table, &top)?;
@@ -61,6 +62,18 @@ pub(super) fn fail(path: &Path, message: impl Into<String>) -> Error {
     Error::Config {
         path: path.to_path_buf(),
         message: message.into(),
+    }
+}
+
+/// A TOML syntax error with the line that holds it, so the message names the line.
+fn syntax_message(text: &str, err: &toml::de::Error) -> String {
+    match err.span() {
+        Some(span) => {
+            let end = span.start.min(text.len());
+            let line = text.get(..end).map_or(0, |head| head.matches('\n').count()) + 1;
+            format!("line {line}: {}", err.message())
+        }
+        None => err.message().to_owned(),
     }
 }
 
@@ -684,6 +697,12 @@ mod tests {
             Err(Error::Config { message, .. }) => message,
             other => panic!("expected a config error, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn a_syntax_error_names_the_line_that_holds_it() {
+        let message = refused("[chunk]\noverlap_chars = \n");
+        assert!(message.contains("line 2"), "{message}");
     }
 
     #[test]

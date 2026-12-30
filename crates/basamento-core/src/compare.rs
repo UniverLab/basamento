@@ -118,6 +118,8 @@ pub struct Request<'a> {
     pub a: Option<&'a str>,
     /// Environment of side B, if given.
     pub b: Option<&'a str>,
+    /// Name of the questions file, for messages.
+    pub source: &'a str,
     /// Question file to read.
     pub qa: &'a str,
     /// How many hits to compare.
@@ -142,12 +144,13 @@ pub fn compare(
     let Request {
         a,
         b,
+        source,
         qa,
         k,
         max_drop,
         allow_different,
     } = *request;
-    let questions = parse_qa(qa)?;
+    let questions = parse_qa(source, qa)?;
     let first = Target::open(root, a)?;
     let second = Target::open(root, b)?;
     let different = differences(&first, &second)?;

@@ -80,7 +80,7 @@ fn a_matrix_lists_every_valid_combination() {
         ("chunk.strategy", vec![text("markdown"), text("fixed")]),
         ("retrieve.top_k", vec![Value::Integer(3), Value::Integer(5)]),
     ]);
-    let plan = plan(dir.path(), None, &qa, &values, None).expect("plan");
+    let plan = plan(dir.path(), None, QA_FILE, &qa, &values, None).expect("plan");
     assert_eq!(plan.grid.valid.len(), 4);
     assert!(plan.grid.invalid.is_empty());
     assert_eq!(plan.chunk_sets, 2);
@@ -93,7 +93,7 @@ fn an_invalid_combination_is_named_with_its_reason() {
     let qa = qa_text(dir.path());
     // A semantic threshold only means something with `strategy = "semantic"`.
     let values = matrix(&[("chunk.semantic_threshold", vec![Value::Float(0.5)])]);
-    let plan = plan(dir.path(), None, &qa, &values, None).expect("plan");
+    let plan = plan(dir.path(), None, QA_FILE, &qa, &values, None).expect("plan");
     assert!(plan.grid.valid.is_empty());
     assert_eq!(plan.grid.invalid.len(), 1);
     let reason = plan.grid.invalid[0].reason.clone();
@@ -109,8 +109,8 @@ fn more_than_the_limit_needs_max_combinations() {
         .map(|n| Value::Integer(1000 + i64::try_from(n).unwrap_or(0)))
         .collect();
     let values = matrix(&[("chunk.max_passage_chars", sizes)]);
-    assert!(plan(dir.path(), None, &qa, &values, None).is_err());
-    let plan = plan(dir.path(), None, &qa, &values, Some(LIMIT + 1)).expect("plan");
+    assert!(plan(dir.path(), None, QA_FILE, &qa, &values, None).is_err());
+    let plan = plan(dir.path(), None, QA_FILE, &qa, &values, Some(LIMIT + 1)).expect("plan");
     assert_eq!(plan.grid.valid.len() + plan.grid.invalid.len(), LIMIT + 1);
 }
 
@@ -119,7 +119,7 @@ fn a_matrix_with_fewer_than_thirty_questions_is_weak() {
     let dir = synced();
     let qa = qa_text(dir.path());
     let values = matrix(&[("retrieve.top_k", vec![Value::Integer(3)])]);
-    let plan = plan(dir.path(), None, &qa, &values, None).expect("plan");
+    let plan = plan(dir.path(), None, QA_FILE, &qa, &values, None).expect("plan");
     let mut progress = |_: basamento_core::Progress| {};
     let mut embed =
         |_: &basamento_core::config::Embed| -> basamento_core::Result<Box<dyn Embedder>> {
@@ -144,7 +144,7 @@ fn a_matrix_with_fewer_than_thirty_questions_is_weak() {
 #[cfg(test)]
 fn one_combination(root: &Path, qa: &str) -> (Plan, PathBuf) {
     let values = matrix(&[("retrieve.top_k", vec![Value::Integer(4)])]);
-    let plan = plan(root, None, qa, &values, None).expect("plan");
+    let plan = plan(root, None, QA_FILE, qa, &values, None).expect("plan");
     let folder = root.join(".basamento/matrix").join(&plan.hash);
     (plan, folder)
 }
@@ -412,7 +412,7 @@ impl Embedder for Counting {
 fn run_counting(values: &BTreeMap<String, Vec<Value>>, resume: &[Record]) -> (Outcome, usize) {
     let dir = synced();
     let qa = qa_text(dir.path());
-    let plan = plan(dir.path(), None, &qa, values, None).expect("plan");
+    let plan = plan(dir.path(), None, QA_FILE, &qa, values, None).expect("plan");
     let folder = dir.path().join(".basamento/matrix").join(&plan.hash);
     fs::create_dir_all(&folder).expect("folder");
     for record in resume {
@@ -483,7 +483,7 @@ fn a_resumed_matrix_keeps_the_copy_of_a_saved_measurement() {
     let values = matrix(&[("chunk.strategy", vec![text("markdown"), text("recursive")])]);
     let dir = synced();
     let qa = qa_text(dir.path());
-    let plan = plan(dir.path(), None, &qa, &values, None).expect("plan");
+    let plan = plan(dir.path(), None, QA_FILE, &qa, &values, None).expect("plan");
     let config = &plan.grid.valid[0].config;
     let digest = passages_digest(
         dir.path(),

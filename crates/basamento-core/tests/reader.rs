@@ -311,7 +311,10 @@ fn a_matrix_over_two_readers_gives_two_labelled_rows() -> Step<()> {
         ],
     )]);
     sync(root.path())?;
-    let plan = at(matrix::plan(root.path(), None, &qa, &values, None), "plan")?;
+    let plan = at(
+        matrix::plan(root.path(), None, QA_FILE, &qa, &values, None),
+        "plan",
+    )?;
     let mut embed = |_: &config::Embed| -> basamento_core::Result<Box<dyn Embedder>> {
         Ok(Box::new(FakeEmbedder::new()))
     };

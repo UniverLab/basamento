@@ -23,13 +23,11 @@ pub fn resolve(path: &Path, file: File, name: Option<&str>) -> Result<Config> {
         ));
     }
     let Some(overrides) = file.envs.get(name) else {
-        let names: Vec<&str> = file.envs.keys().map(String::as_str).collect();
-        let existing = if names.is_empty() {
-            "this file defines no environments".to_owned()
-        } else {
-            format!("the environments are: {}", names.join(", "))
-        };
-        return Err(fail(format!("no environment named {name}; {existing}")));
+        let known: Vec<String> = file.envs.keys().cloned().collect();
+        return Err(Error::UnknownEnv {
+            name: name.to_owned(),
+            known,
+        });
     };
     let mut config = file.base;
     if let Some(source) = &overrides.source {
@@ -63,10 +61,18 @@ mod tests {
     fn an_unknown_name_lists_the_names_that_exist() {
         let text = "[env.laptop.source]\ntype = \"local\"\n[env.prod.source]\ntype = \"local\"\n";
         match resolve(Path::new("basamento.toml"), file(text), Some("staging")) {
-            Err(Error::Config { message, .. }) => {
+            Err(Error::UnknownEnv { name, known }) => {
+                assert_eq!(name, "staging");
+                let message = Error::UnknownEnv { name, known }.to_string();
+                assert!(
+                    message.contains("no environment named staging"),
+                    "{message}"
+                );
                 assert!(message.contains("laptop, prod"), "{message}");
+                assert!(!message.contains("Fix that line"), "{message}");
+                assert!(!message.contains("delete the file"), "{message}");
             }
-            other => panic!("expected a config error, got {other:?}"),
+            other => panic!("expected an unknown-environment error, got {other:?}"),
         }
     }
 

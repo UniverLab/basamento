@@ -19,6 +19,8 @@ pub struct Request<'a> {
     pub root: &'a Path,
     /// Environment to use, if the config names several.
     pub env: Option<&'a str>,
+    /// Name of the questions file, for messages.
+    pub source: &'a str,
     /// Text of the questions file.
     pub qa: &'a str,
     /// How many hits to score per question.
@@ -38,12 +40,13 @@ pub fn run_command(
     let Request {
         root,
         env,
+        source,
         qa,
         k,
         max_combinations,
     } = *request;
     let base = config::load_env(root, env)?;
-    let plan = plan(root, env, qa, &base.eval.matrix, max_combinations)?;
+    let plan = plan(root, env, source, qa, &base.eval.matrix, max_combinations)?;
     before(&plan);
     let shared = RefCell::new(progress);
     let mut relay = |event: Progress| (*shared.borrow_mut())(event);

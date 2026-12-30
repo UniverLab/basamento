@@ -30,6 +30,13 @@ fn every_variant_has_a_stable_code() {
             },
             "config",
         ),
+        (
+            Error::UnknownEnv {
+                name: "nope".to_owned(),
+                known: vec!["lab".to_owned()],
+            },
+            "config",
+        ),
         (Error::Db("locked".to_owned()), "db"),
         (Error::Model("missing".to_owned()), "model"),
         (

@@ -253,6 +253,7 @@ fn the_reranked_row_reads_the_configured_mode() {
         let report = eval::run_in(
             dir.path(),
             None,
+            QA_FILE,
             &qa_text(dir.path()),
             5,
             &mut FakeEmbedder::new(),
@@ -279,6 +280,7 @@ fn the_unreranked_rows_do_not_change() {
     let with = eval::run_in(
         dir.path(),
         None,
+        QA_FILE,
         &qa,
         5,
         &mut FakeEmbedder::new(),
@@ -298,6 +300,7 @@ fn base_mode_is_on_the_reranked_row_only() {
     let report = eval::run_in(
         dir.path(),
         None,
+        QA_FILE,
         &qa_text(dir.path()),
         5,
         &mut FakeEmbedder::new(),

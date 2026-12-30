@@ -103,6 +103,29 @@ fn query_without_a_collection_names_init() {
 }
 
 #[test]
+fn query_on_an_index_with_no_passages_says_the_collection_is_empty() {
+    let dir = TempDir::new().expect("temp dir");
+    basamento_core::init(dir.path()).expect("init");
+    fs::write(dir.path().join("pic.png"), [0x89, b'P', b'N', b'G']).expect("image written");
+    basamento_core::sync_with(dir.path(), &mut FakeEmbedder::new(), &mut |_| {}).expect("sync");
+    let output = run(dir.path(), &["query", "gearbox", "--mode", "words"]);
+    assert!(output.status.success(), "stderr: {}", stderr(&output));
+    let text = stdout(&output);
+    assert!(text.contains("The collection is empty"), "output: {text}");
+    assert!(!text.contains("Try other words"), "output: {text}");
+}
+
+#[test]
+fn query_with_no_match_in_a_filled_index_suggests_other_words() {
+    let dir = collection_with_note("The gearbox needs oil.\n");
+    let output = run(dir.path(), &["query", "zebra", "--mode", "words"]);
+    assert!(output.status.success(), "stderr: {}", stderr(&output));
+    let text = stdout(&output);
+    assert!(text.contains("Try other words"), "output: {text}");
+    assert!(!text.contains("The collection is empty"), "output: {text}");
+}
+
+#[test]
 fn sync_without_a_collection_names_init() {
     let dir = TempDir::new().expect("temp dir");
     let output = run(dir.path(), &["sync"]);
@@ -395,6 +418,33 @@ fn eval_with_an_unknown_env_is_refused_before_the_questions_are_read() {
         text.contains("lab"),
         "stderr names the environments: {text}"
     );
+}
+
+#[test]
+fn eval_without_a_questions_file_says_what_to_write_there() {
+    let dir = configured_collection("", &["The gearbox needs oil.\n"]);
+    let output = run(dir.path(), &["eval"]);
+    assert_eq!(output.status.code(), Some(1));
+    let text = stderr(&output);
+    assert!(
+        text.contains("eval needs questions in eval/qa.jsonl"),
+        "stderr: {text}"
+    );
+    assert!(
+        text.contains("expected_sources"),
+        "stderr shows an example line: {text}"
+    );
+}
+
+#[test]
+fn eval_with_a_bad_questions_line_names_the_file_and_line() {
+    // The binary loads the model before it parses the questions, so a bad line is
+    // covered where it is parsed: `parse_qa` names the file, the line and an example.
+    let err =
+        basamento_core::eval::parse_qa("eval/qa.jsonl", "{\"query\": 3}\n").expect_err("bad line");
+    let message = err.to_string();
+    assert!(message.contains("eval/qa.jsonl line 1"), "{message}");
+    assert!(message.contains("expected_sources"), "{message}");
 }
 
 /// The text of the first passage that `query "gearbox oil"` finds in `mode`, in the library

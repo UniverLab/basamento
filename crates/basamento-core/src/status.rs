@@ -165,7 +165,13 @@ impl Report {
 
     fn headline(&self) -> String {
         match self.problems.first() {
-            Some(problem) => format!("{}: {}.", problem.verdict.word(), problem.message),
+            // Some messages already end in a period (a settings error names its fix, for
+            // example); the verdict line still ends in exactly one.
+            Some(problem) => format!(
+                "{}: {}.",
+                problem.verdict.word(),
+                problem.message.trim_end_matches('.')
+            ),
             None => format!(
                 "ready: {} {}, {} {}.",
                 self.files,
@@ -612,6 +618,28 @@ mod tests {
         assert_eq!(size_text(512), "512 bytes");
         assert_eq!(size_text(1536), "1.5 KB");
         assert_eq!(size_text(3 * 1024 * 1024), "3.0 MB");
+    }
+
+    #[test]
+    fn a_verdict_line_ends_in_exactly_one_period() {
+        let mut report = Report::default();
+        report.problems.push(problem(
+            Verdict::Broken,
+            "the settings are not valid: run `basamento init` again.",
+            SYNC,
+        ));
+        let text = report.render();
+        let headline = text.lines().next().expect("headline");
+        assert!(headline.ends_with("again."), "{headline}");
+        assert!(!headline.ends_with(".."), "{headline}");
+        let mut doubled = Report::default();
+        doubled
+            .problems
+            .push(problem(Verdict::Broken, "the index is damaged..", SYNC));
+        let rendered = doubled.render();
+        let headline = rendered.lines().next().expect("headline");
+        assert!(headline.ends_with("damaged."), "{headline}");
+        assert!(!headline.ends_with(".."), "{headline}");
     }
 
     #[test]

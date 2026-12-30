@@ -7,7 +7,7 @@ use basamento::output::{out, out_line};
 use basamento::progress::ProgressPrinter;
 use basamento_core::compare as env_compare;
 use basamento_core::embed::load_for_collection;
-use basamento_core::eval::QA_FILE;
+use basamento_core::eval::{QA_EXAMPLE, QA_FILE};
 use basamento_core::query::Models;
 use basamento_core::{collection_root, Error, Result};
 
@@ -20,12 +20,30 @@ fn cwd() -> Result<PathBuf> {
 }
 
 /// The text of the questions: the file `set` names, or the collection's own `eval/qa.jsonl`.
+/// A missing `eval/qa.jsonl` says that `eval` needs its questions there, with an example.
 pub fn read_qa(root: &Path, set: Option<PathBuf>) -> Result<String> {
+    let from_set = set.is_some();
     let path = match set {
         Some(path) => cwd()?.join(path),
         None => root.join(QA_FILE),
     };
-    std::fs::read_to_string(&path).map_err(|source| Error::Io { path, source })
+    std::fs::read_to_string(&path).map_err(|source| {
+        if source.kind() == std::io::ErrorKind::NotFound && !from_set {
+            Error::Eval(format!(
+                "eval needs questions in {QA_FILE}: one JSON question per line, for example: {QA_EXAMPLE}"
+            ))
+        } else {
+            Error::Io { path, source }
+        }
+    })
+}
+
+/// Names the questions file for messages: the `--set` path, or the collection's own file.
+pub fn qa_source(set: Option<&PathBuf>) -> String {
+    match set {
+        Some(path) => path.display().to_string(),
+        None => QA_FILE.to_owned(),
+    }
 }
 
 /// `eval --compare A B`: the same questions over two environments (`local` is the settings
@@ -44,6 +62,7 @@ pub fn cmd_compare(
     let (env_a, env_b) = (env_arg(&a), env_arg(&b));
     let config_a = basamento_core::config::load_env(&root, env_a)?;
     let config_b = basamento_core::config::load_env(&root, env_b)?;
+    let source = qa_source(set.as_ref());
     let qa = read_qa(&root, set)?;
     let mut progress = ProgressPrinter::default();
     // Each side has its own embedder: a side whose index was built with another model must
@@ -57,6 +76,7 @@ pub fn cmd_compare(
     let request = env_compare::Request {
         a: env_a,
         b: env_b,
+        source: &source,
         qa: &qa,
         k,
         max_drop,

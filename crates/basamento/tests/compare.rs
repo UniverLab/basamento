@@ -82,6 +82,7 @@ fn compare_with(
     let request = Request {
         a: None,
         b,
+        source: QA_FILE,
         qa: &qa,
         k: 5,
         max_drop,
@@ -211,8 +212,16 @@ fn an_unknown_environment_is_an_error() {
     let dir = collection(1600);
     sync_local(dir.path());
     match compare_with(dir.path(), Some("staging"), false, None) {
-        Err(Error::Config { message, .. }) => assert!(message.contains("weak"), "{message}"),
-        other => panic!("expected a config error, got {other:?}"),
+        Err(Error::UnknownEnv { name, known }) => {
+            assert_eq!(name, "staging");
+            let message = Error::UnknownEnv { name, known }.to_string();
+            assert!(
+                message.contains("no environment named staging"),
+                "{message}"
+            );
+            assert!(message.contains("weak"), "{message}");
+        }
+        other => panic!("expected an unknown-environment error, got {other:?}"),
     }
 }
 

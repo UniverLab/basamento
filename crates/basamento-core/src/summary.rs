@@ -6,7 +6,12 @@ use crate::sync::SyncReport;
 /// One line: what changed, what was embedded, what the store holds, and what was skipped.
 /// `location` names the store in words for a person (see [`crate::contract::Store::location`]).
 pub fn sync_summary(report: &SyncReport, location: &str) -> String {
-    let mut line = if report.changed == 0 && report.removed == 0 {
+    let mut line = if report.files_read == 0 {
+        format!(
+            "No Markdown, text or PDF file (or other configured type) was found, so nothing was embedded. The index holds {} in {location}.",
+            plural(report.passages, "passage")
+        )
+    } else if report.changed == 0 && report.removed == 0 {
         format!(
             "No file changed since the last sync, so nothing was embedded. The index holds {} in {location}.",
             plural(report.passages, "passage")
@@ -113,6 +118,25 @@ mod tests {
             sync_summary(&report, ".basamento/index.db"),
             "No file changed since the last sync, so nothing was embedded. The index holds 12 passages in .basamento/index.db."
         );
+    }
+
+    #[test]
+    fn a_sync_with_no_readable_file_names_the_types_it_reads() {
+        let report = SyncReport {
+            files_read: 0,
+            passages: 0,
+            changed: 1,
+            skipped: vec![("pic.png".to_owned(), "unsupported type".to_owned())],
+            ..SyncReport::default()
+        };
+        let line = sync_summary(&report, ".basamento/index.db");
+        assert_eq!(line.lines().count(), 1, "summary: {line}");
+        assert!(
+            line.contains("No Markdown, text or PDF file (or other configured type) was found"),
+            "{line}"
+        );
+        assert!(!line.contains("No file changed"), "{line}");
+        assert!(line.contains("pic.png (unsupported type)"), "{line}");
     }
 
     #[test]

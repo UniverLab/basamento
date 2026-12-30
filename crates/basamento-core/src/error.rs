@@ -75,6 +75,15 @@ pub enum Error {
         /// The registered collection names.
         known: Vec<String>,
     },
+    /// No environment of this name is defined in `basamento.toml`; `known` lists the ones
+    /// that are. Unlike other settings errors, this names no line to fix: the `--env` name
+    /// itself is wrong.
+    UnknownEnv {
+        /// The environment name.
+        name: String,
+        /// The defined environment names.
+        known: Vec<String>,
+    },
     /// The current folder is in no collection; `known` lists the registered ones.
     NoCollectionHere {
         /// The start.
@@ -134,6 +143,7 @@ impl Error {
             Self::Busy => "busy",
             Self::NameTaken { .. } => "name_taken",
             Self::UnknownCollection { .. } => "unknown_collection",
+            Self::UnknownEnv { .. } => "config",
             Self::NoCollectionHere { .. } => "no_collection",
             Self::BadName { .. } => "bad_name",
             Self::Registry { .. } => "registry",
@@ -169,6 +179,18 @@ impl fmt::Display for Error {
                 f,
                 "There is no collection called {name}. {} See them with `basamento collections`.",
                 list_names(known)
+            ),
+            Self::UnknownEnv { name, known } => write!(
+                f,
+                "There is no environment named {name}. {}",
+                if known.is_empty() {
+                    "This file defines no environments, so leave `--env` out to use the settings outside any environment.".to_owned()
+                } else {
+                    format!(
+                        "The environments are: {}. Use one of them with `--env`.",
+                        known.join(", ")
+                    )
+                }
             ),
             Self::NoCollectionHere { start, known } => write!(
                 f,

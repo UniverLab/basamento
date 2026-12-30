@@ -220,6 +220,7 @@ fn eval_has_a_reranked_row_only_when_the_second_pass_is_on() {
     let on = eval::run_in(
         dir.path(),
         None,
+        QA_FILE,
         &qa,
         5,
         &mut embedder,

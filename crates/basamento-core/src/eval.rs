@@ -25,6 +25,10 @@ use crate::summary::plural;
 /// Where a collection keeps its questions, relative to its root.
 pub const QA_FILE: &str = "eval/qa.jsonl";
 
+/// One valid line of the questions file, shown when a line cannot be read or the file is
+/// missing. It matches the format in the reference docs.
+pub const QA_EXAMPLE: &str = r#"{"query": "how often do I check the balance", "expected_sources": [{"path": "notes/scale.md", "heading": "Calibration"}]}"#;
+
 /// Version of the `--json` document of `eval`. Bump it only when the shape changes.
 pub const JSON_VERSION: u64 = 1;
 
@@ -127,20 +131,26 @@ impl Report {
     }
 }
 
-/// Parses `eval/qa.jsonl`: one JSON question per non-blank line.
-pub fn parse_qa(text: &str) -> Result<Vec<Question>> {
+/// Parses the questions file `source` (its name, for messages): one JSON question per
+/// non-blank line.
+pub fn parse_qa(source: &str, text: &str) -> Result<Vec<Question>> {
     text.lines()
         .enumerate()
         .filter(|(_, line)| !line.trim().is_empty())
-        .map(|(index, line)| parse_line(index + 1, line))
+        .map(|(index, line)| parse_line(source, index + 1, line))
         .collect()
 }
 
-fn parse_line(number: usize, line: &str) -> Result<Question> {
-    let question: Question = serde_json::from_str(line)
-        .map_err(|err| Error::Eval(format!("qa line {number}: {err}")))?;
+fn parse_line(source: &str, number: usize, line: &str) -> Result<Question> {
+    let question: Question = serde_json::from_str(line).map_err(|err| {
+        Error::Eval(format!(
+            "{source} line {number}: {err}. Each line is one JSON question, for example: {QA_EXAMPLE}"
+        ))
+    })?;
     if question.query.trim().is_empty() {
-        return Err(Error::Eval(format!("qa line {number}: the query is empty")));
+        return Err(Error::Eval(format!(
+            "{source} line {number}: the query is empty. Each line is one JSON question, for example: {QA_EXAMPLE}"
+        )));
     }
     Ok(question)
 }
@@ -419,21 +429,22 @@ pub(crate) fn indexed_paths(store: &dyn Store) -> Result<HashSet<String>> {
 /// Runs the questions in `qa` (the text of `eval/qa.jsonl`) against the index of `root`, with
 /// the top `k` results of each mode. Changes nothing: it does not sync and does not write.
 pub fn run(root: &Path, qa: &str, k: usize, embedder: &mut dyn Embedder) -> Result<Report> {
-    run_in(root, None, qa, k, embedder, None)
+    run_in(root, None, QA_FILE, qa, k, embedder, None)
 }
 
-/// Like [`run`], against the index of the environment `env`. With `reranker` set, one more row,
-/// `reranked`, reads the results of the configured mode again with it, and the query times are
-/// reported.
+/// Like [`run`], against the index of the environment `env`. `source` names the questions
+/// file `qa` was read from, for messages. With `reranker` set, one more row, `reranked`,
+/// reads the results of the configured mode again with it, and the query times are reported.
 pub fn run_in(
     root: &Path,
     env: Option<&str>,
+    source: &str,
     qa: &str,
     k: usize,
     embedder: &mut dyn Embedder,
     reranker: Option<&dyn Reranker>,
 ) -> Result<Report> {
-    let questions = parse_qa(qa)?;
+    let questions = parse_qa(source, qa)?;
     let config = config::load_env(root, env)?;
     let store = pipeline::open_collection_store(root, env)?;
     let mut report = score(
@@ -770,20 +781,23 @@ mod tests {
     }
 
     #[test]
-    fn a_bad_line_is_named_by_its_number() {
+    fn a_bad_line_names_the_file_and_shows_an_example() {
         let text = "{\"query\": \"a\", \"expected_sources\": []}\n\n{\"query\": 3}\n";
-        let Err(Error::Eval(message)) = parse_qa(text) else {
+        let Err(Error::Eval(message)) = parse_qa(QA_FILE, text) else {
             panic!("a bad line must fail");
         };
-        assert!(message.starts_with("qa line 3:"), "{message}");
+        assert!(message.starts_with("eval/qa.jsonl line 3:"), "{message}");
+        assert!(message.contains(QA_EXAMPLE), "{message}");
     }
 
     #[test]
     fn a_question_with_an_empty_query_is_refused() {
-        let Err(Error::Eval(message)) = parse_qa("{\"query\": \" \", \"expected_sources\": []}")
+        let Err(Error::Eval(message)) =
+            parse_qa(QA_FILE, "{\"query\": \" \", \"expected_sources\": []}")
         else {
             panic!("an empty query must fail");
         };
-        assert!(message.contains("qa line 1"), "{message}");
+        assert!(message.contains("eval/qa.jsonl line 1"), "{message}");
+        assert!(message.contains(QA_EXAMPLE), "{message}");
     }
 }

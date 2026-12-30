@@ -5,8 +5,9 @@ use std::path::PathBuf;
 use basamento::output::{out, out_line};
 use basamento::progress::ProgressPrinter;
 use basamento::prompt::ask;
-use basamento_core::eval::QA_FILE;
 use basamento_core::{collection_root, Error, Result};
+
+use crate::compare_cmd::{qa_source, read_qa};
 
 /// The working directory, as the command line reads it.
 fn cwd() -> Result<PathBuf> {
@@ -30,17 +31,12 @@ pub fn cmd_matrix(options: MatrixOptions, env: Option<&str>) -> Result<()> {
     let root = collection_root(&cwd()?)?;
     // Loading the settings refuses an unknown environment, with the names that exist.
     basamento_core::config::load_env(&root, env)?;
-    let path = match options.set {
-        Some(path) => cwd()?.join(path),
-        None => root.join(QA_FILE),
-    };
-    let qa = std::fs::read_to_string(&path).map_err(|source| Error::Io {
-        path: path.clone(),
-        source,
-    })?;
+    let source = qa_source(options.set.as_ref());
+    let qa = read_qa(&root, options.set)?;
     let request = Request {
         root: &root,
         env,
+        source: &source,
         qa: &qa,
         k: options.k,
         max_combinations: options.max_combinations,
