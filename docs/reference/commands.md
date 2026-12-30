@@ -31,14 +31,14 @@ basamento sync
 
 `sync` registers the collection too, if it is not registered yet (for example after you deleted its entry in the list). It says so on the first line when it does.
 
-The collection reads the `.md`, `.txt` and `.pdf` files under its folder and keeps their passages in `.basamento/index.db`, or in the Postgres or Qdrant store `[store]` names (see [Postgres](config.md#postgres) and [Qdrant](config.md#qdrant)). Only what changed is read again:
+The collection reads the `.md`, `.txt` and `.pdf` files under its folder and keeps their passages in `.basamento/index.db` (`.basamento/env/NAME/index.db` with `--env NAME`), or in the Postgres or Qdrant store `[store]` names (see [Postgres](config.md#postgres) and [Qdrant](config.md#qdrant)). Only what changed is read again:
 
 - A file is read again when its size or modification time changed. If its content is the same after all, nothing else happens.
 - After an update that fixes the parser, the next `sync` reads the files again even when nothing changed. Passages whose text is unchanged keep their vectors.
 - A second `sync` with no changes embeds nothing and says so.
 - A renamed or moved file keeps its vectors: a passage whose text was already embedded for the model is never embedded twice.
 - A file you delete leaves the index on the next `sync`.
-- Hidden files and folders, `.git`, `node_modules`, `target` and `.basamento` are never indexed.
+- Hidden files and folders, `.git`, `node_modules`, `target` and `.basamento` are never indexed. The questions file `eval/qa.jsonl` at the collection root is never indexed either, and it is not listed among the skipped files.
 - `.ragignore` at the collection root excludes files. It uses the same syntax as `.gitignore`, for example `drafts/` or `*.private.md`. A file that you add to it leaves the index on the next `sync`.
 - Files that git ignores are indexed unless `basamento.toml` sets `respect_gitignore = true` in `[source]`.
 

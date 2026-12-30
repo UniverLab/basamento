@@ -339,6 +339,31 @@ fn parents_link_their_passages_and_passages_without_one_have_none() {
 }
 
 #[test]
+fn location_names_the_index_file_of_its_environment() {
+    use basamento_core::init::state_dir;
+    use basamento_core::summary::sync_summary;
+    use basamento_core::sync::SyncReport;
+
+    let dir = TempDir::new().expect("temp dir");
+    let base = Index::open_in(&state_dir(dir.path(), None)).expect("index opens");
+    assert_eq!(base.location(), ".basamento/index.db");
+    let prod = Index::open_in(&state_dir(dir.path(), Some("prod"))).expect("index opens");
+    assert_eq!(prod.location(), ".basamento/env/prod/index.db");
+    let report = SyncReport {
+        files_read: 1,
+        passages: 1,
+        changed: 1,
+        embedded: 1,
+        ..SyncReport::default()
+    };
+    assert!(
+        sync_summary(&report, &prod.location()).ends_with("in .basamento/env/prod/index.db."),
+        "summary: {}",
+        sync_summary(&report, &prod.location())
+    );
+}
+
+#[test]
 fn the_sections_of_a_passage_are_stored_and_read_back_with_it() {
     let dir = TempDir::new().expect("temp dir");
     let mut index = Index::open(dir.path()).expect("index opens");

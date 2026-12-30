@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 
 use basamento_core::embed::fake::FakeEmbedder;
 use basamento_core::index::{index_path, SCHEMA_VERSION};
-use basamento_core::status::{status, Report, Verdict};
+use basamento_core::status::{status, status_in, Report, Verdict};
 use basamento_core::{init, sync_with};
 use tempfile::TempDir;
 
@@ -272,6 +272,45 @@ fn an_older_layout_is_out_of_date_with_the_sync_fix() {
     assert_eq!(report.exit_code(), 0);
     assert_eq!(report.problems[0].fix, "basamento sync");
     assert!(report.problems[0].message.contains("older version"));
+}
+
+#[test]
+fn a_damaged_env_index_names_the_env_file_in_its_fix() {
+    let dir = synced_collection();
+    fs::write(dir.path().join("basamento.toml"), "[env.prod]\n").expect("env added");
+    let state = basamento_core::init::state_dir(dir.path(), Some("prod"));
+    fs::create_dir_all(&state).expect("env state");
+    fs::write(state.join("index.db"), b"this is not a database at all").expect("damaged");
+    let home = TempDir::new().expect("home");
+    let report = status_in(dir.path(), Some("prod"), home.path());
+    assert_eq!(report.verdict(), Verdict::Broken);
+    assert_eq!(report.exit_code(), 1);
+    let fix = &report.problems[0].fix;
+    assert!(fix.contains("rm .basamento/env/prod/index.db"), "{fix}");
+    assert!(fix.contains("--env prod"), "{fix}");
+}
+
+#[test]
+fn the_questions_file_stays_out_of_status_text_and_json() {
+    let dir = synced_collection();
+    fs::create_dir_all(dir.path().join("eval")).expect("eval folder");
+    fs::write(
+        dir.path().join("eval/qa.jsonl"),
+        "{\"query\": \"how often do I check the gizmo\", \"expected_sources\": []}\n",
+    )
+    .expect("questions");
+    sync_with(dir.path(), &mut FakeEmbedder::new(), &mut |_| {}).expect("sync");
+    let home = TempDir::new().expect("home");
+    let report = report_of(&dir, &home);
+    assert_eq!(report.verdict(), Verdict::Ready);
+    assert_eq!(report.pending, 0);
+    assert!(report.skipped.is_empty(), "skipped: {:?}", report.skipped);
+    assert!(!report.render().contains("qa.jsonl"), "{}", report.render());
+    assert!(
+        !report.to_json().contains("qa.jsonl"),
+        "{}",
+        report.to_json()
+    );
 }
 
 #[test]

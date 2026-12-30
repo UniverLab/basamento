@@ -160,6 +160,9 @@ fn visit(
     if rel == config::CONFIG_FILE {
         return;
     }
+    if rel == crate::eval::QA_FILE {
+        return;
+    }
     if kind_of(entry.path()).is_none() && !has_extension(entry.path(), extra) {
         skipped.push((rel, "unsupported type".to_owned()));
         return;

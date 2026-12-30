@@ -27,8 +27,13 @@ pub const JSON_VERSION: u32 = 1;
 /// The command that brings the index up to date with the folder.
 const SYNC: &str = "basamento sync";
 
-/// The command that replaces a damaged index with a new one.
-const REBUILD: &str = "rm .basamento/index.db && basamento sync";
+/// The command that replaces a damaged index with a new one, for the environment `env`.
+fn rebuild_fix(env: Option<&str>) -> String {
+    match env {
+        Some(name) => format!("rm .basamento/env/{name}/index.db && basamento sync --env {name}"),
+        None => "rm .basamento/index.db && basamento sync".to_owned(),
+    }
+}
 const UPDATE: &str = "update basamento";
 
 /// How a collection stands. The worst problem decides it.
@@ -386,7 +391,7 @@ fn check_index(root: &Path, env: Option<&str>, config: &Config, report: &mut Rep
         report.problems.push(problem(
             Verdict::Broken,
             format!("the index cannot be read: {err}"),
-            REBUILD,
+            &rebuild_fix(env),
         ));
     }
 }

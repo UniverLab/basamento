@@ -184,6 +184,60 @@ fn the_root_settings_file_is_neither_indexed_nor_reported_as_skipped() {
 }
 
 #[test]
+fn the_root_questions_file_is_neither_indexed_nor_reported_as_skipped() {
+    let dir = collection();
+    fs::write(dir.path().join("notes/a.md"), "The gearbox needs oil.\n").expect("note");
+    fs::create_dir_all(dir.path().join("eval")).expect("eval folder");
+    fs::write(
+        dir.path().join("eval/qa.jsonl"),
+        "{\"query\": \"how often do I flywheel the gizmo\", \"expected_sources\": []}\n",
+    )
+    .expect("questions");
+    let report = sync_with(dir.path(), &mut FakeEmbedder::new(), &mut |_| {}).expect("sync");
+    assert!(
+        report.skipped.is_empty(),
+        "root eval/qa.jsonl must not be skipped: {:?}",
+        report.skipped
+    );
+    assert!(words_found(dir.path(), "gizmo").is_empty());
+    assert_eq!(words_found(dir.path(), "gearbox"), vec!["notes/a.md"]);
+
+    fs::write(dir.path().join("notes/x.jsonl"), "{}\n").expect("other jsonl");
+    let report = sync_with(dir.path(), &mut FakeEmbedder::new(), &mut |_| {}).expect("sync");
+    assert!(
+        report
+            .skipped
+            .iter()
+            .any(|(path, reason)| path == "notes/x.jsonl" && reason == "unsupported type"),
+        "skipped: {:?}",
+        report.skipped
+    );
+    assert!(
+        !report
+            .skipped
+            .iter()
+            .any(|(path, _)| path == "eval/qa.jsonl"),
+        "skipped: {:?}",
+        report.skipped
+    );
+
+    fs::create_dir_all(dir.path().join("notes/eval")).expect("nested eval folder");
+    fs::write(
+        dir.path().join("notes/eval/qa.jsonl"),
+        "{\"query\": \"gizmo again\", \"expected_sources\": []}\n",
+    )
+    .expect("nested questions");
+    let report = sync_with(dir.path(), &mut FakeEmbedder::new(), &mut |_| {}).expect("sync");
+    assert!(
+        report.skipped.iter().any(|(path, reason)| {
+            path == "notes/eval/qa.jsonl" && reason == "unsupported type"
+        }),
+        "a nested eval/qa.jsonl is still reported: {:?}",
+        report.skipped
+    );
+}
+
+#[test]
 fn a_zero_passage_limit_is_refused_as_a_config_error_and_no_index_is_written() {
     let dir = collection();
     fs::write(

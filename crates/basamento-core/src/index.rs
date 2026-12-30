@@ -90,6 +90,7 @@ CREATE TABLE IF NOT EXISTS embeddings (
 /// An open index connection.
 pub struct Index {
     conn: Connection,
+    location: String,
 }
 
 /// Path of the index file for a collection root.
@@ -102,6 +103,30 @@ pub fn index_path(root: &Path) -> PathBuf {
 #[must_use]
 pub fn index_file(state: &Path) -> PathBuf {
     state.join(INDEX_FILE)
+}
+
+/// Where the index kept in `state` lives, in words for a person: `.basamento/index.db`
+/// for the settings outside any environment, `.basamento/env/NAME/index.db` for a named one.
+#[must_use]
+fn location_for(state: &Path) -> String {
+    let mut names = vec![INDEX_FILE.to_owned()];
+    let mut folder = state;
+    while !folder.ends_with(INDEX_DIR) {
+        let Some(name) = folder.file_name() else {
+            break;
+        };
+        names.push(name.to_string_lossy().into_owned());
+        let Some(parent) = folder.parent() else {
+            break;
+        };
+        folder = parent;
+    }
+    if !folder.ends_with(INDEX_DIR) {
+        return format!("{INDEX_DIR}/{INDEX_FILE}");
+    }
+    names.push(INDEX_DIR.to_owned());
+    names.reverse();
+    names.join("/")
 }
 
 /// SHA-256 of `bytes`, in lowercase hex.
@@ -146,7 +171,10 @@ impl Index {
             "INSERT OR IGNORE INTO meta (key, value) VALUES ('schema_version', ?1)",
             params![SCHEMA_VERSION.to_string()],
         )?;
-        Ok(Self { conn })
+        Ok(Self {
+            conn,
+            location: location_for(state),
+        })
     }
 
     /// Opens the index for `sync`, and reports whether it was rebuilt. An older index that
@@ -201,7 +229,10 @@ impl Index {
         conn.query_row("SELECT count(*) FROM sqlite_master", [], |row| {
             row.get::<_, i64>(0)
         })?;
-        Ok(Self { conn })
+        Ok(Self {
+            conn,
+            location: location_for(state),
+        })
     }
 
     /// The layout of this index: current, older, or newer than this build.
@@ -539,7 +570,7 @@ pub fn match_expression(text: &str) -> Option<String> {
 
 impl Store for Index {
     fn location(&self) -> String {
-        ".basamento/index.db".to_owned()
+        self.location.clone()
     }
 
     fn apply(&mut self, commit: &Commit) -> Result<()> {
