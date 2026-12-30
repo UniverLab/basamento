@@ -107,7 +107,7 @@ A missing file stops with a message that names it. The model's identity is a has
 
 | Key | Default | Meaning |
 |---|---|---|
-| `matrix` | none | A table `[eval.matrix]`: one key per setting, written as `"section.key"`, with the values that `eval --matrix` compares; see [Eval](commands.md#eval) |
+| `matrix` | none | A table `[eval.matrix]`: one key per setting, written as `"section.key"`, with the values that `eval --matrix` compares; see [Eval](commands.md#eval). `init` writes a commented example with `chunk.strategy` and `retrieve.mode`; uncommenting it is valid |
 
 ## Other formats and scanned PDFs
 
@@ -340,6 +340,9 @@ rerank = "none"               # "none", or "cross-encoder/mmarco-mMiniLMv2-L12-H
 rerank_candidates = 50        # how many results of the chosen mode the second pass reads, from 5 to 200
 
 [eval]                        # matrix = values to compare, see eval --matrix
+# [eval.matrix]
+# "chunk.strategy" = ["markdown", "fixed"]
+# "retrieve.mode" = ["words", "hybrid"]
 ```
 
 ### Remote embedding services
