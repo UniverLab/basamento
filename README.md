@@ -128,10 +128,11 @@ A remote embedding service (OpenAI or Ollama on another machine) and the cloud s
 ## Limits
 
 - Version 0.1 is not released.
-- The local model and the tests run on Linux x86_64 only.
+- I tested on Linux x86_64.
+- I ran local folders, SQLite, Postgres with pgvector and Qdrant against real servers.
+- I ran Google Drive, S3, R2, Azure Blob and the OpenAI embedding provider only against imitations or in memory, not against real accounts.
 - Scanned PDFs and other formats need a command you choose (for example Tesseract, Docling or RapidOCR). Those commands are examples, and I have not tested them.
 - In two-column PDFs the lines of the two columns can be mixed in one passage.
-- Google Drive, S3, R2 and Azure Blob are experimental and not yet tested against a real account: they ran only against imitations or in memory.
 - Basamento does not search source code.
 
 ## Project

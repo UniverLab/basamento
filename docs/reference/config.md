@@ -289,6 +289,8 @@ session_token_env = "R2_SESSION_TOKEN"   # optional: the variable that holds a s
 
 A `query --json` result from a remote collection carries `uri`, the object's address (`s3://bucket/key`, `azblob://account/container/path` or `gdrive://folder/path`), with no credentials. `file` is still the relative path. A local result has no `uri`.
 
+Google Drive, S3, R2 and Azure Blob ran only against imitations or in memory, not against real accounts.
+
 ## Settings
 
 `basamento.toml` has one section per stage. A missing section or key takes its default, so an empty file works. `init` writes every key with its default in a comment.
@@ -350,6 +352,8 @@ rerank_candidates = 50        # how many results of the chosen mode the second p
 `provider = "openai"` and `provider = "ollama"` send the text of the passages, and the question of each search, to the address `base_url` names. With `ollama` on this machine (`localhost`, an address in 127.0.0.0/8 or `::1`) nothing leaves the machine and nothing is asked. A Unix socket address is not supported yet and is refused. For any other address `sync` first says which host will receive the text and how many tokens it is, and asks `Send ... ? [y/N]`. The tokens of these services are estimated as characters divided by four, and the notice says so. The cost is tokens over a million times `price_per_million_tokens`, in US dollars, shown with four decimals and labelled estimated; without that price the notice says `cost unknown: set price_per_million_tokens`. `sync --yes` confirms without asking; without a terminal and without `--yes` nothing is sent and the command fails saying so.
 
 The answer is recorded in `.basamento/consent.json` as the host and the model. A later `sync` to the same host and model prints one line and goes on; a new host or a changed model asks again. `query`, `eval` and `mcp` send only the question, and refuse a remote service that no `sync` has confirmed for this collection's host and model: they say `run sync first`. The address `http` is accepted only for this machine; anything else needs `https`. The API key is never written in `basamento.toml` or the index, and a missing variable is an error that names it.
+
+The OpenAI embedding provider ran only against imitations on this machine, not against a real account.
 
 Passages go in batches of 64 texts. `watch` does not send to a remote service: it keeps only local collections up to date. A rate limit (429), a timeout (408), a server failure (5xx) or a dropped connection is retried after 1, 2, 4, 8 and 16 seconds, or the server's `Retry-After` when that is longer, up to 60 seconds; after five retries `sync` stops and the passages already embedded stay in the cache, so the next `sync` carries on. Other errors are not retried. An answer of another vector size than the index is refused before anything is written. Without `dimensions` the size is taken from the first answer and recorded in the index; changing the size makes the next `sync` embed every passage again. The `e5` prefixes are used only with the local model.
 
