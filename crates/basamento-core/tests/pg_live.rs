@@ -345,8 +345,11 @@ fn a_sync_names_postgres_and_status_shows_when_it_ran() -> TestResult {
     assert!(!location.contains(".basamento/index.db"), "{location}");
     let address: postgres::Config = url()?.parse()?;
     if let Some(secret) = address.get_password() {
+        // The database name is printed on purpose, and CI's holds its password inside it.
+        let database = address.get_dbname().unwrap_or_default();
+        let rest = location.replacen(database, "", 1);
         assert!(
-            !location.contains(String::from_utf8_lossy(secret).as_ref()),
+            !rest.contains(String::from_utf8_lossy(secret).as_ref()),
             "{location}"
         );
     }
