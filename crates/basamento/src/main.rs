@@ -20,7 +20,7 @@ use std::time::SystemTime;
 
 use basamento::mcp::config::{config_text, Client};
 use basamento::mcp::{serve_stdio, CachedLoader};
-use basamento::output::{err_line, is_stdout_error, out, out_line, stdout_exit};
+use basamento::output::{err, err_line, is_stdout_error, out, out_line, stdout_exit};
 use basamento::progress::ProgressPrinter;
 use basamento::prompt::ask;
 use basamento_core::canopy;
@@ -38,6 +38,7 @@ mod banner;
 mod compare_cmd;
 mod listing;
 mod matrix_cmd;
+mod model_lines;
 mod skill;
 mod watch_cmd;
 use clap::{Parser, Subcommand, ValueEnum};
@@ -504,17 +505,27 @@ fn cmd_init(path: Option<PathBuf>, name: Option<&str>) -> Result<()> {
         format!("It is registered as {name}.")
     };
     let text = match outcome {
-        InitOutcome::Created { root } => format!(
-            "Created basamento.toml and .basamento/ in {}.\n{registration}\nNext: run `basamento sync` to index the Markdown, text and PDF files in this folder.",
-            root.display()
-        ),
-        InitOutcome::AlreadyExists { root } => format!(
-            "basamento.toml already exists in {}, so nothing was changed.\n{registration}\nRun `basamento sync` to index its files.",
-            root.display()
-        ),
+        InitOutcome::Created { root } => {
+            let models = model_lines::for_config(&root, &basamento_core::config::Config::default())
+                .unwrap_or_default();
+            format!(
+                "Created basamento.toml and .basamento/ in {}.\n{registration}\nNext: run `basamento sync` to index the Markdown, text and PDF files in this folder.\n{models}",
+                root.display()
+            )
+        }
+        InitOutcome::AlreadyExists { root } => {
+            let models = basamento_core::config::load(&root)
+                .ok()
+                .and_then(|config| model_lines::for_config(&root, &config))
+                .unwrap_or_default();
+            format!(
+                "basamento.toml already exists in {}, so nothing was changed.\n{registration}\nRun `basamento sync` to index its files.\n{models}",
+                root.display()
+            )
+        }
     };
     banner::for_init()?;
-    out_line(text)
+    out_line(text.trim_end())
 }
 
 fn cmd_sync(
@@ -526,6 +537,13 @@ fn cmd_sync(
 ) -> Result<()> {
     let root = collection_root(&cwd()?)?;
     check_env([root.as_path()], env)?;
+    let models = basamento_core::config::load_env(&root, env)
+        .ok()
+        .as_ref()
+        .and_then(|config| model_lines::for_config(&root, config));
+    if let Some(lines) = models {
+        err(lines);
+    }
     if dry_run {
         let preview = basamento_core::preview::preview(&root, env)?;
         if json {

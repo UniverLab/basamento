@@ -271,6 +271,24 @@ fn collections_lists_each_registered_one_with_its_counts() {
 }
 
 #[test]
+fn collections_rows_name_the_model_and_its_reason() {
+    let home = TempDir::new().expect("home");
+    let registry = registry_with(home.path(), &[("papers", vec!["Gearbox.\n".to_owned()])]);
+    let list = tools::collections(&registry, SystemTime::now());
+    let first = &list[0];
+    assert_eq!(
+        first["model_info"]["embed"]["name"], "intfloat/multilingual-e5-small",
+        "{first}"
+    );
+    assert_eq!(first["model_info"]["embed"]["reason"], "default", "{first}");
+    assert_eq!(
+        first["model_info"]["embed"]["where"], "this machine",
+        "{first}"
+    );
+    assert_eq!(first["model_info"]["rerank"]["off"], true, "{first}");
+}
+
+#[test]
 fn a_search_syncs_a_small_change_before_it_answers() {
     let home = TempDir::new().expect("home");
     let registry = registry_with(home.path(), &[("papers", vec!["Gearbox.\n".to_owned()])]);
@@ -304,6 +322,15 @@ fn sync_brings_a_changed_file_in_and_refuses_an_unknown_collection() {
     let report = tools::sync(&mut source, &registry, "papers").expect("sync");
     assert_eq!(report["collection"], "papers");
     assert_eq!(report["changed"], 1);
+    assert_eq!(
+        report["model_info"]["embed"]["name"], "intfloat/multilingual-e5-small",
+        "{report}"
+    );
+    assert_eq!(
+        report["model_info"]["embed"]["reason"], "default",
+        "{report}"
+    );
+    assert_eq!(report["model_info"]["rerank"]["off"], true, "{report}");
     let err = tools::sync(&mut source, &registry, "nope").expect_err("unknown collection");
     assert!(matches!(err, Error::UnknownCollection { .. }), "{err:?}");
     assert_eq!(registry.names(), vec!["papers".to_owned()]);

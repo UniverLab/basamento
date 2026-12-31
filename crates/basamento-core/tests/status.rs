@@ -329,3 +329,44 @@ fn a_newer_layout_is_broken_with_the_update_fix_and_changes_nothing() {
         before
     );
 }
+
+#[test]
+fn status_names_the_model_its_reason_and_the_second_pass() {
+    let dir = synced_collection();
+    let home = TempDir::new().expect("home");
+    let report = report_of(&dir, &home);
+    let text = report.render();
+    assert!(
+        text.contains("I embed with intfloat/multilingual-e5-small (default)"),
+        "{text}"
+    );
+    assert!(text.contains("this machine"), "{text}");
+    assert!(text.contains("not downloaded yet"), "{text}");
+    assert!(text.contains("My second pass is off (default)"), "{text}");
+    assert!(text.contains("[embed]"), "{text}");
+    assert!(text.contains("[retrieve] rerank"), "{text}");
+}
+
+#[test]
+fn status_json_keeps_the_model_key_and_adds_the_model_facts() {
+    let dir = synced_collection();
+    let home = TempDir::new().expect("home");
+    let report = report_of(&dir, &home);
+    let document: serde_json::Value = serde_json::from_str(&report.to_json()).expect("json parses");
+    assert_eq!(document["model"]["name"], "intfloat/multilingual-e5-small");
+    assert_eq!(document["model"]["downloaded"], false);
+    assert_eq!(
+        document["model_info"]["embed"]["name"],
+        "intfloat/multilingual-e5-small"
+    );
+    assert_eq!(document["model_info"]["embed"]["reason"], "default");
+    assert_eq!(document["model_info"]["embed"]["where"], "this machine");
+    assert!(
+        document["model_info"]["embed"]["bytes"]
+            .as_u64()
+            .is_some_and(|bytes| bytes > 0),
+        "{document}"
+    );
+    assert_eq!(document["model_info"]["rerank"]["off"], true);
+    assert_eq!(document["model_info"]["rerank"]["reason"], "default");
+}

@@ -65,7 +65,7 @@ A recipe is one set of pieces. You list the values to try under `[eval.matrix]` 
    basamento init
    ```
 
-   You should see the name of the collection (the folder's name, unless you pass `--name`) and the next step, `basamento sync`. Two things are written: `basamento.toml`, the settings with their defaults, and a `.basamento/` folder for the index.
+   You should see the name of the collection (the folder's name, unless you pass `--name`) and the next step, `basamento sync`. Two things are written: `basamento.toml`, the settings with their defaults, and a `.basamento/` folder for the index. Two more lines say which model the collection uses and why: the embedding model and the second pass, each with where it runs and whether it is the default or set in `basamento.toml`.
 
 3. **Index the files.** Run:
 
@@ -73,7 +73,7 @@ A recipe is one set of pieces. You list the values to try under `[eval.matrix]` 
    basamento sync
    ```
 
-   The first sync downloads the embedding model (about 470 MB) before any file is read. It prints what it fetches, from where and how big it is, then shows progress on stderr while it reads the Markdown (plain text with simple markup such as headings), text and PDF files. It ends with one line: how many files changed, how many passages were embedded, the size of the index and which files were skipped, and why.
+   The first sync says which model the collection uses and why (the embedding model and the second pass, as `init` does), then downloads the embedding model (about 470 MB) before any file is read. It prints what it fetches, from where and how big it is, then shows progress on stderr while it reads the Markdown (plain text with simple markup such as headings), text and PDF files. It ends with one line: how many files changed, how many passages were embedded, the size of the index and which files were skipped, and why.
 
 4. **Write your questions.** Put one question per line in `eval/qa.jsonl`, naming the source that holds its answer: a file and a heading, or a page for a PDF. For example:
 

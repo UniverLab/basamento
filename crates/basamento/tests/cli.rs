@@ -608,6 +608,82 @@ fn by_document_words_lists_each_document_once() {
 }
 
 #[test]
+fn init_in_a_new_folder_names_the_default_model_and_why() {
+    let dir = TempDir::new().expect("temp dir");
+    let output = run(dir.path(), &["init"]);
+    assert!(output.status.success());
+    let text = stdout(&output);
+    assert!(
+        text.contains("I embed with intfloat/multilingual-e5-small (default)"),
+        "stdout: {text}"
+    );
+    assert!(text.contains("this machine"), "stdout: {text}");
+    assert!(
+        text.contains("My second pass is off (default)"),
+        "stdout: {text}"
+    );
+    assert!(text.contains("[embed]"), "stdout: {text}");
+    assert!(text.contains("[retrieve] rerank"), "stdout: {text}");
+}
+
+#[test]
+fn init_in_an_existing_folder_names_the_configured_model() {
+    let dir = TempDir::new().expect("temp dir");
+    fs::write(
+        dir.path().join("basamento.toml"),
+        "[embed]\nmodel = \"intfloat/multilingual-e5-base\"\n",
+    )
+    .expect("config written");
+    let output = run(dir.path(), &["init"]);
+    assert!(output.status.success());
+    let text = stdout(&output);
+    assert!(text.contains("nothing was changed"), "stdout: {text}");
+    assert!(
+        text.contains("I embed with intfloat/multilingual-e5-base (set in basamento.toml)"),
+        "stdout: {text}"
+    );
+    assert!(
+        text.contains("My second pass is off (default)"),
+        "stdout: {text}"
+    );
+}
+
+#[test]
+fn sync_names_the_model_before_any_download() {
+    let dir = collection_with_note("Some words.\n");
+    fs::write(
+        dir.path().join("basamento.toml"),
+        "[embed]\nmodel = \"someone/other-model\"\n",
+    )
+    .expect("config rewritten");
+    let output = run(dir.path(), &["sync"]);
+    assert_eq!(output.status.code(), Some(1));
+    let errors = stderr(&output);
+    assert!(
+        errors.contains("I embed with someone/other-model (set in basamento.toml)"),
+        "stderr: {errors}"
+    );
+    let model_at = errors.find("I embed with").expect("model line");
+    let failure_at = errors
+        .find("someone/other-model is not supported")
+        .expect("failure");
+    assert!(model_at < failure_at, "stderr: {errors}");
+    assert!(stdout(&output).is_empty(), "stdout: {}", stdout(&output));
+}
+
+#[test]
+fn sync_dry_run_json_keeps_stdout_as_pure_json() {
+    let dir = collection_with_note("Some words.\n");
+    let output = run(dir.path(), &["sync", "--dry-run", "--json"]);
+    assert!(output.status.success(), "stderr: {}", stderr(&output));
+    let document: Value = serde_json::from_str(&stdout(&output)).expect("stdout is pure JSON");
+    assert_eq!(document["dry_run"], true);
+    let errors = stderr(&output);
+    assert!(errors.contains("I embed with"), "stderr: {errors}");
+    assert!(errors.contains("My second pass is off"), "stderr: {errors}");
+}
+
+#[test]
 fn force_without_write_is_refused_by_the_parser() {
     let dir = TempDir::new().expect("temp dir");
     // No collection is needed: the argument parser refuses before anything runs.

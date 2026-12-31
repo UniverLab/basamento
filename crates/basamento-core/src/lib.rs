@@ -41,6 +41,7 @@ pub mod isolate;
 pub mod lock;
 pub mod matrix;
 pub mod migrate;
+pub mod model_info;
 pub mod multi;
 pub mod parse;
 pub mod pdf;

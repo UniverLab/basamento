@@ -66,11 +66,11 @@ Every key of `basamento.toml` with its default, and the settings that go with th
 
 `model` names a model of the catalogue below, or an own model. The default is the first row, and it is downloaded on first use with its pinned SHA-256 checks, into the Basamento folder shared by every collection. Nothing is downloaded for an own model.
 
-| Model | Licence | Download | Dimensions | Token limit |
-|---|---|---|---|---|
-| intfloat/multilingual-e5-small (default) | MIT | about 487 MB | 384 | 512 |
-| intfloat/multilingual-e5-base | MIT | about 1.13 GB | 768 | 512 |
-| sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2 | Apache-2.0 | about 480 MB | 384 | 128 |
+| Model | Licence | Download | Dimensions | Token limit | Description |
+|---|---|---|---|---|---|
+| intfloat/multilingual-e5-small (default) | MIT | about 487 MB | 384 | 512 | Small multilingual embeddings; the default model. |
+| intfloat/multilingual-e5-base | MIT | about 1.13 GB | 768 | 512 | Larger multilingual embeddings with wider vectors. |
+| sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2 | Apache-2.0 | about 480 MB | 384 | 128 | A compact multilingual model with shorter inputs. |
 
 An own model is declared as a table per model, and `model` names it:
 

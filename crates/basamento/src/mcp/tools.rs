@@ -15,6 +15,7 @@ use crate::progress::ProgressPrinter;
 use basamento_core::collections::{self, Row};
 use basamento_core::embed::EmbedderSource;
 use basamento_core::error::{Error, Result};
+use basamento_core::model_info;
 use basamento_core::multi;
 use basamento_core::pipeline;
 use basamento_core::query::Mode;
@@ -70,7 +71,21 @@ fn row_json(row: &Row, now: SystemTime) -> Value {
         "last_sync": row.last_sync.map(|time| collections::ago(time, now)),
         "problem": row.problem,
         "fields": fields_json(&row.folder),
+        "model_info": model_info_json(&row.folder, None),
     })
+}
+
+/// Which model the collection in `folder` uses and why, as `status --json` reports it; null
+/// when its `basamento.toml` cannot be read.
+fn model_info_json(folder: &Path, env: Option<&str>) -> Value {
+    let Ok(config) = basamento_core::config::load_env(folder, env) else {
+        return Value::Null;
+    };
+    let Ok(home) = basamento_core::embed::default_home() else {
+        return Value::Null;
+    };
+    let described = model_info::describe(folder, &config, &home);
+    model_info::json(&described.model, &described.rerank)
 }
 
 /// The fields of a collection's documents, each with up to ten values; empty when its index
@@ -208,8 +223,8 @@ pub fn sync_in(
     let folder = registry.resolve(name)?.clone();
     let mut printer = ProgressPrinter::default();
     let progress: &mut dyn FnMut(Progress) = &mut |event| printer.print(&event);
-    let embed = basamento_core::config::load_env(&folder, env)?.embed;
-    let embedder = source.embedder(&folder, env, &embed, progress)?;
+    let config = basamento_core::config::load_env(&folder, env)?;
+    let embedder = source.embedder(&folder, env, &config.embed, progress)?;
     let report = basamento_core::sync::sync_with_in(&folder, env, embedder, progress)?;
     let store = pipeline::open_collection_store(&folder, env)?;
     Ok(json!({
@@ -221,6 +236,7 @@ pub fn sync_in(
         "embedded": report.embedded,
         "passages": report.passages,
         "skipped": report.skipped.len(),
+        "model_info": model_info_json(&folder, env),
     }))
 }
 

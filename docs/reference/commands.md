@@ -23,6 +23,8 @@ basamento init --name papers
 
 Names use 1 to 64 lowercase letters, digits, `-` or `_`, starting with a letter or digit. A name that another folder already has is refused, and the message suggests a free one, such as `papers-2`. Nothing is written in the folder when the name is refused. A folder that is already registered keeps its name: `--name` does not rename it, and `init` says which name it has.
 
+`init` also says which model the collection uses and why, in two lines: the embedding model (where it runs, how big its download is, whether it is already on disk, and whether it is the default or set in `basamento.toml`), and the second pass (`off`, or its model). The same two lines come from a new folder and from one that already has a `basamento.toml`. Set `[embed] model` or `[retrieve] rerank` in `basamento.toml` to use another one.
+
 ## Index the files
 
 ```sh
@@ -30,6 +32,8 @@ basamento sync
 ```
 
 `sync` registers the collection too, if it is not registered yet (for example after you deleted its entry in the list). It says so on the first line when it does.
+
+Before any download and before reading files, `sync` says which model the collection uses and why, in the same two lines as `init`: the embedding model and the second pass. With `--json` the lines go to stderr, so stdout stays pure JSON.
 
 The collection reads the `.md`, `.txt` and `.pdf` files under its folder and keeps their passages in `.basamento/index.db` (`.basamento/env/NAME/index.db` with `--env NAME`), or in the Postgres or Qdrant store `[store]` names (see [Postgres](config.md#postgres) and [Qdrant](config.md#qdrant)). Only what changed is read again:
 
@@ -185,7 +189,7 @@ basamento status
 basamento status --json
 ```
 
-The first line says whether the collection is `ready`, `out of date` or `broken`. A healthy collection fits on that line and a few more: the counts, the model and whether it is downloaded, the size of the index and of the shared models, and the time of the last sync (`never` before the first one). A Postgres or Qdrant collection has no local index file, so its size line names only the shared models, and its last-sync time is the one the store recorded; a store that holds passages synced before this version recorded the time leaves the line out rather than saying `never`. When something is wrong, the lines below it list each problem, with the command that fixes it on the line after:
+The first line says whether the collection is `ready`, `out of date` or `broken`. A healthy collection fits on that line and a few more: the counts, the model and whether it is downloaded, the size of the index and of the shared models, and the time of the last sync (`never` before the first one). Two more lines say which model the collection uses and why, the same two lines as `init`: the embedding model (where it runs, its download size, whether it is already on disk, and whether it is the default or set in `basamento.toml`) and the second pass (`off`, or its model). A Postgres or Qdrant collection has no local index file, so its size line names only the shared models, and its last-sync time is the one the store recorded; a store that holds passages synced before this version recorded the time leaves the line out rather than saying `never`. When something is wrong, the lines below it list each problem, with the command that fixes it on the line after:
 
 ```
 out of date: 2 files changed, added or removed since the last sync.
