@@ -1,0 +1,71 @@
+name: CI
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  rust-ci:
+    uses: UniverLab/workflows/.github/workflows/rust-ci.yml@b3b4c69774e207a0e0c52a0fa346e87bf90d2c9f
+    with:
+      # Cargo.toml sets `publish = false`, so `cargo publish --dry-run` would refuse it.
+      publish-check: false
+      use-nextest: true
+      # `live-stores` needs real servers: the job of that name below starts them and runs those
+      # tests, so the shared jobs use the default features.
+      feature-flags: ""
+      # The shared release build compiles for musl and Intel macOS, which this project cannot
+      # (sqlite-vec on musl, no ONNX Runtime for x86_64-apple-darwin) and does not ship.
+      # release.yml builds the four real targets, and its dry run rehearses them.
+      release-build: false
+
+  live-stores:
+    # The Store contract against a real Postgres with pgvector (tests/pg_live.rs) and a real Qdrant
+    # (tests/qdrant_live.rs). The default
+    # test run needs no server; this job turns the feature on and starts one.
+    runs-on: ubuntu-latest
+    services:
+      qdrant:
+        image: qdrant/qdrant:v1.12.4
+        ports:
+          - 6333:6333
+        options: >-
+          --health-cmd "bash -c ':> /dev/tcp/127.0.0.1/6333'"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+      postgres:
+        image: pgvector/pgvector:pg17
+        env:
+          POSTGRES_USER: basamento
+          POSTGRES_PASSWORD: basamento
+          POSTGRES_DB: basamento_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U basamento -d basamento_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      BASAMENTO_TEST_PG_URL: postgres://basamento:basamento@localhost:5432/basamento_test
+      BASAMENTO_TEST_QDRANT_URL: http://localhost:6333
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo test --locked -p basamento-core --features live-stores --test pg_live
+      - run: cargo test --locked -p basamento-core --features live-stores --test qdrant_live
+
+  example:
+    # The engine without the command line: basamento-core's search example runs on a temporary folder.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo run --locked -p basamento-core --example search

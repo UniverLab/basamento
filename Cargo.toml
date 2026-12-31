@@ -1,0 +1,30 @@
+[workspace]
+members = ["crates/*"]
+resolver = "2"
+
+[workspace.package]
+version = "0.1.0-beta.1"
+edition = "2021"
+license = "Apache-2.0"
+publish = false
+
+# Shared by every member: each crate takes these with `[lints] workspace = true`.
+# Panics, slicing and lossy casts are denied in library and binary code. Tests are
+# exempt: clippy.toml allows the first four in tests, and each test crate allows the
+# string and cast lints with `#![cfg_attr(test, allow(...))]` on its first line.
+[workspace.lints.rust]
+unsafe_code = "deny"
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(kani)'] }
+
+[workspace.lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+todo = "deny"
+unimplemented = "deny"
+unreachable = "deny"
+indexing_slicing = "deny"
+string_slice = "deny"
+cast_possible_truncation = "deny"
+cast_sign_loss = "deny"
+cast_possible_wrap = "deny"

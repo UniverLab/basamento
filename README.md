@@ -1,8 +1,158 @@
 # Basamento
 
-A declarative RAG engine in Rust: the whole pipeline in one `basamento.toml` and one binary. Measure combinations on your machine at no cost, then take the winner to production by changing only the source and the store.
+![Basamento](https://raw.githubusercontent.com/UniverLab/.github/main/assets/banner-basamento.svg)
 
-In development: version 0.1 is being built in [`feat/first-version`](https://github.com/UniverLab/basamento/tree/feat/first-version).
+## What it is
+
+Basamento is a declarative RAG engine. RAG (retrieval-augmented generation) is a search that finds the passages a question needs and hands them to a model to answer from. "Declarative" means that the whole pipeline is described in one file, `basamento.toml`: the PDF reader, the chunking (how the text is cut into passages), the embedding model (the program that turns text into vectors, so that passages with similar meaning can be matched), the store where the index lives, the retrieval (how a question is matched to passages) and an optional second pass that reorders the results. You swap any of these pieces by editing that file. You then measure each recipe, that is, each combination of pieces, with your own questions, and take the winner wherever you need it, from the terminal or from an AI agent.
+
+**Beta.** The current version is 0.1.0-beta.1. Commands and settings can still change before 0.1.0.
+
+## Why I am building it
+
+For my master's thesis I had to screen hundreds of scientific papers, at the level of an astronomer and far outside my field. A local RAG I found got me only halfway: papers came and went, and each time it had to index again; cutting the text into pieces broke the ideas across them.
+
+So I built one inside Canopy, with a watcher that follows the folder, semantic chunking (cutting by meaning rather than by length) and a PDF reader. It worked for the screening, but I never knew whether it was the best option.
+
+The same thing happens elsewhere: in business applications, document management and customer support. A RAG is built for one case, with the ideas at hand, and stays that way. The cost is building each different architecture and measuring it: to compare two, you have to build each one, a project each.
+
+A RAG is a pipeline of connected parts, and Basamento lets you swap or extend them. It is agnostic and declarative: a light command line that you can use locally, behind a web flow or in a support assistant, and it arrives with something you can verify and iterate on.
+
+I call it Basamento, the Spanish word for the basement rock that lies under all the others: the base of everything. When it is ready, it will replace the RAG in Canopy.
+
+## Compare recipes
+
+A recipe is one set of pieces. You list the values to try under `[eval.matrix]` in `basamento.toml`, and `basamento eval --matrix` measures every combination with your own questions. This is a real run over this repository's five reference pages, with 32 questions I wrote:
+
+```toml
+[eval.matrix]
+"chunk.strategy" = ["markdown", "fixed"]
+"retrieve.mode" = ["words", "meaning", "hybrid"]
+```
+
+```text
+    settings                                                                 R@5      MRR   nDCG@5  tied    p50 ms    p95 ms  passages index bytes
+    chunk.strategy=markdown retrieve.mode=hybrid parse.pdf=pdf-extract     0.844    0.660    0.706   yes       1.7       2.1        89     2039808
+*   chunk.strategy=markdown retrieve.mode=meaning parse.pdf=pdf-extract    0.875    0.636    0.697   yes       1.5       1.6        89     2039808
+    chunk.strategy=fixed retrieve.mode=hybrid parse.pdf=pdf-extract        0.812    0.646    0.688   yes       1.5       1.8        59     1986560
+    chunk.strategy=markdown retrieve.mode=words parse.pdf=pdf-extract      0.844    0.620    0.675   yes       0.8       1.1        89     2039808
+    chunk.strategy=fixed retrieve.mode=meaning parse.pdf=pdf-extract       0.812    0.575    0.634   yes       1.3       1.6        59     1986560
+    chunk.strategy=fixed retrieve.mode=words parse.pdf=pdf-extract         0.812    0.536    0.606    no       0.9       1.0        59     1986560
+```
+
+`tied` means the data cannot tell that row apart from the first one. The winner (`*`) is the first row in table order among the tied rows whose median query time is at most twice the fastest tied median. A copied row never wins, and a row without a measured time never wins while a measured tied row exists (with no measured tied time the first tied row wins); rows keep the table's order. With so few questions and pages most rows tie, so run it on your own documents and questions, since query times also depend on the machine.
+
+## Use it in seven steps
+
+1. **Install.** On Linux and macOS (Apple silicon):
+
+   ```sh
+   curl -fsSL https://github.com/UniverLab/basamento/releases/latest/download/install.sh | sh
+   ```
+
+   On Windows, in PowerShell:
+
+   ```powershell
+   irm https://github.com/UniverLab/basamento/releases/latest/download/install.ps1 | iex
+   ```
+
+   With Rust: `cargo install basamento --version 0.1.0-beta.1`. You should see the version when you run `basamento --version`.
+
+2. **Start a collection.** Go to a folder of your files and run:
+
+   ```sh
+   cd my-notes
+   basamento init
+   ```
+
+   You should see the name of the collection (the folder's name, unless you pass `--name`) and the next step, `basamento sync`. Two things are written: `basamento.toml`, the settings with their defaults, and a `.basamento/` folder for the index.
+
+3. **Index the files.** Run:
+
+   ```sh
+   basamento sync
+   ```
+
+   The first sync downloads the embedding model (about 470 MB) before any file is read. It prints what it fetches, from where and how big it is, then shows progress on stderr while it reads the Markdown (plain text with simple markup such as headings), text and PDF files. It ends with one line: how many files changed, how many passages were embedded, the size of the index and which files were skipped, and why.
+
+4. **Write your questions.** Put one question per line in `eval/qa.jsonl`, naming the source that holds its answer: a file and a heading, or a page for a PDF. For example:
+
+   ```json
+   {"query": "how often do I check the balance", "expected_sources": [{"path": "notes/scale.md", "heading": "Calibration"}]}
+   ```
+
+5. **Compare the recipes.** Add the values to try to `basamento.toml`:
+
+   ```toml
+   [eval.matrix]
+   "chunk.strategy" = ["markdown", "fixed"]
+   "retrieve.mode" = ["words", "hybrid"]
+   ```
+
+   Run:
+
+   ```sh
+   basamento eval --matrix --write
+   ```
+
+   It measures the combinations listed under `[eval.matrix]` (see [Compare recipes](#compare-recipes)) and, with `--write`, saves the winner into `basamento.toml`. With fewer than 30 questions `--write` refuses and exits 1, leaving the file unchanged; I add `--force` when I trust the comparison anyway. Without `[eval.matrix]` it measures the current recipe only and says so. The settings and the measures are explained in [commands](docs/reference/commands.md) and [configuration](docs/reference/config.md).
+
+6. **Ask a question or connect an agent.** Run:
+
+   ```sh
+   basamento query "how often to check the scale"
+   ```
+
+   You should see the passages that answer it, most relevant first. Each shows its file, its lines (or its pages, for a PDF) and its text, for example `notes/scale.md, lines 5-7`. Search by words and by meaning are combined by default; `--mode words` or `--mode meaning` uses one of them.
+
+   An agent reads your collections through MCP (Model Context Protocol, the standard way for an agent to call tools). Print the entry for your client and paste it into the client's settings:
+
+   ```sh
+   basamento mcp --config claude
+   ```
+
+   You should see one line saying where the entry goes (`Claude Code: run this once, in any folder.`), then the command to run: `claude mcp add basamento -- basamento mcp`. The command writes nothing itself; you run it once.
+
+   The agent then has three tools: `collections` lists your collections, `search` answers a question from them with the passages and where they come from, and `sync` brings a collection up to date. To teach the agent when to search, how to cite, and how to set a collection up and measure which recipe answers its questions best, print the skill with `basamento skill`.
+
+7. **Move a recipe to production.** Set the production source and store in `basamento.toml` under `[env.prod]`, build its index with `basamento sync --env prod`, and check how much its answers change with:
+
+   ```sh
+   basamento eval --compare local prod
+   ```
+
+   `local` names the settings outside any environment. The environments are described in [configuration](docs/reference/config.md) and the commands in [commands](docs/reference/commands.md).
+
+The full reference is in [docs/reference](docs/reference): [commands](docs/reference/commands.md), [configuration](docs/reference/config.md), [JSON output](docs/reference/json.md) and [errors](docs/reference/errors.md).
+
+## What leaves the machine
+
+By default, nothing leaves your machine except the downloads Basamento makes:
+
+- the embedding model, about 470 MB, and its tokenizer (the file that splits text into the pieces the model reads), about 17 MB, from Hugging Face, on the first `sync`;
+- on Linux, the ONNX Runtime library (the engine that runs the model on your processor), about 8 MB, which the same first `sync` fetches;
+- the second-pass model for `rerank` (an optional step that reads the best results again to reorder them), about 471 MB, only if you turn `rerank` on.
+
+Each download is checked against a pinned SHA-256 value (a fingerprint of the exact file, fixed in advance), and a file that fails the check is deleted. After that, no network is needed.
+
+A remote embedding service (OpenAI or Ollama on another machine) and the cloud sources (S3, R2, Azure Blob, Google Drive) send your text, or read your files, only when you configure them. `sync` asks before it sends text to a new host.
+
+## Limits
+
+- I tested on Linux x86_64.
+- I ran local folders, SQLite, Postgres with pgvector and Qdrant against real servers.
+- I ran Google Drive, S3, R2, Azure Blob and the OpenAI embedding provider only against imitations or in memory, not against real accounts.
+- Scanned PDFs and other formats need a command you choose (for example Tesseract, Docling or RapidOCR). Those commands are examples, and I have not tested them.
+- In two-column PDFs the lines of the two columns can be mixed in one passage.
+- Basamento does not search source code.
+
+## Project
+
+Basamento has two crates: `basamento-core`, the library that holds all the behaviour, and `basamento`, the command line and the MCP server, which only parse arguments and print.
+
+## Contributing
+
+Every change is judged by `scripts/gates.sh` (lints, coverage, proofs, architecture, guards). See [contributing/gates.md](contributing/gates.md) for what each check protects and how to run it alone.
 
 ## License
 
