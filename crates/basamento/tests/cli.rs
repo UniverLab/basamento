@@ -63,6 +63,31 @@ fn init_writes_config_index_folder_and_ignore_file() {
     assert!(stdout(&output).contains("basamento sync"));
 }
 
+/// Without a terminal every `init` spelling writes the defaults at once: `--yes` changes
+/// nothing, and `--name` only changes the registration.
+#[test]
+fn nonterminal_yes_name_byte_identical() {
+    let plain = TempDir::new().expect("temp dir");
+    let yes = TempDir::new().expect("temp dir");
+    let plain_root = plain.path().join("notes");
+    let yes_root = yes.path().join("notes");
+    fs::create_dir_all(&plain_root).expect("folder");
+    fs::create_dir_all(&yes_root).expect("folder");
+    let plain_out = run(&plain_root, &["init"]);
+    let yes_out = run(&yes_root, &["init", "--yes"]);
+    assert!(plain_out.status.success());
+    assert!(yes_out.status.success());
+    let plain_text = stdout(&plain_out).replace(&plain_root.display().to_string(), "<dir>");
+    let yes_text = stdout(&yes_out).replace(&yes_root.display().to_string(), "<dir>");
+    assert_eq!(plain_text, yes_text);
+
+    let named = TempDir::new().expect("temp dir");
+    let named_out = run(named.path(), &["init", "--name", "papers"]);
+    assert!(named_out.status.success());
+    assert!(stdout(&named_out).contains("papers"));
+    assert!(named.path().join("basamento.toml").is_file());
+}
+
 #[test]
 fn init_in_a_folder_with_a_collection_changes_nothing() {
     let dir = TempDir::new().expect("temp dir");

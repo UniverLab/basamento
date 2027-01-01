@@ -25,6 +25,8 @@ rmcp = { version = "3.11", default-features = false, features = ["server", "macr
 tokio = { version = "1", features = ["rt", "macros", "io-std"] }
 # Width of the terminal, for the startup banner's font.
 terminal_size = "0.4"
+# Terminal prompts of the `init` wizard: one question per screen.
+inquire = "0.9"
 
 [dev-dependencies]
 tempfile = "3"

@@ -734,3 +734,142 @@ fn needs_download(config: &Config, home: &Path) -> bool {
     }
     false
 }
+
+/// Whether answering with `answers` sends text to another machine: the OpenAI API, or an
+/// Ollama server that is not on this machine.
+#[must_use]
+pub fn text_leaves_machine(answers: &Answers) -> bool {
+    match answers.runtime {
+        Runtime::Onnx => false,
+        Runtime::OpenAi => true,
+        Runtime::Ollama => {
+            let url = answers.base_url.as_deref().unwrap_or(remote::OLLAMA_URL);
+            !remote::is_this_machine(url)
+        }
+    }
+}
+
+/// Where the embedding model of `answers` runs, in words.
+#[must_use]
+fn model_where(answers: &Answers) -> String {
+    match answers.runtime {
+        Runtime::Onnx => "on this machine (built-in ONNX Runtime)".to_owned(),
+        Runtime::OpenAi => "on the OpenAI API".to_owned(),
+        Runtime::Ollama => format!(
+            "on {}",
+            answers.base_url.as_deref().unwrap_or(remote::OLLAMA_URL)
+        ),
+    }
+}
+
+/// The readable list of the file types `answers` keeps, joined with commas and `and`.
+#[must_use]
+fn file_types_text(answers: &Answers) -> String {
+    let mut names: Vec<&str> = answers
+        .file_types
+        .iter()
+        .copied()
+        .map(FileType::label)
+        .collect();
+    match names.len() {
+        0 => "no file types".to_owned(),
+        1 => names.remove(0).to_owned(),
+        _ => {
+            let last = names.pop().unwrap_or_default();
+            format!("{} and {last}", names.join(", "))
+        }
+    }
+}
+
+/// One download entry: its name, size and whether it is already on this machine.
+fn download_entry(name: &str, bytes: u64, present: bool, entries: &mut Vec<String>) {
+    let state = if present {
+        "already on this machine"
+    } else {
+        "downloaded on the first sync"
+    };
+    entries.push(format!("{} ({}, {state})", name, size_text(bytes)));
+}
+
+/// What the first sync of `answers` downloads, in words.
+#[must_use]
+fn downloads_text(answers: &Answers, home: &Path) -> String {
+    let dir = fetch::models_dir(home);
+    let mut entries = Vec::new();
+    if answers.runtime == Runtime::Onnx {
+        if let Some(entry) = catalogue::find(&answers.model) {
+            let present =
+                dir.join(entry.model.file).is_file() && dir.join(entry.tokenizer.file).is_file();
+            download_entry(
+                &answers.model,
+                entry.model.bytes + entry.tokenizer.bytes,
+                present,
+                &mut entries,
+            );
+        }
+    }
+    if answers.rerank == rerank::MODEL_NAME {
+        let present =
+            dir.join(rerank::MODEL.file).is_file() && dir.join(rerank::TOKENIZER.file).is_file();
+        download_entry(
+            rerank::MODEL_NAME,
+            rerank::MODEL.bytes + rerank::TOKENIZER.bytes,
+            present,
+            &mut entries,
+        );
+    }
+    if entries.is_empty() {
+        return "nothing".to_owned();
+    }
+    let last = entries.pop().unwrap_or_default();
+    if entries.is_empty() {
+        return last;
+    }
+    format!("{} and {last}", entries.join(", "))
+}
+
+/// How searching with `answers` works, in words: the match and the second pass.
+#[must_use]
+fn search_text(answers: &Answers) -> String {
+    let matched = match answers.mode.as_str() {
+        "words" => "matches words only",
+        "meaning" => "matches meaning only",
+        _ => "combines words and meaning",
+    };
+    let second = if answers.rerank == rerank::NONE {
+        "with no second pass".to_owned()
+    } else {
+        format!("with the second pass ({})", answers.rerank)
+    };
+    format!("{matched} {second}")
+}
+
+/// Where text goes with `answers`, in words.
+#[must_use]
+fn privacy_text(answers: &Answers) -> String {
+    if !text_leaves_machine(answers) {
+        return "Text stays on this machine.".to_owned();
+    }
+    match answers.runtime {
+        Runtime::OpenAi => "Text leaves this machine and is sent to OpenAI.".to_owned(),
+        _ => format!(
+            "Text leaves this machine and is sent to {}.",
+            answers.base_url.as_deref().unwrap_or(remote::OLLAMA_URL)
+        ),
+    }
+}
+
+/// A plain-words summary of `answers`: what is read, which model runs where, what the first
+/// sync downloads, how search works, and whether text leaves this machine.
+#[must_use]
+pub fn describe_answers(answers: &Answers, home: &Path) -> String {
+    format!(
+        "Reads {}.\nEmbedding model {} runs {}.\nDownloads {}.\nSearch {}.\n{}",
+        file_types_text(answers),
+        answers.model,
+        model_where(answers),
+        downloads_text(answers, home),
+        search_text(answers),
+        privacy_text(answers)
+    )
+}

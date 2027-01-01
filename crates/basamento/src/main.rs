@@ -14,6 +14,7 @@
 )]
 
 use std::cell::RefCell;
+use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::SystemTime;
@@ -36,6 +37,7 @@ use basamento_core::{
 };
 mod banner;
 mod compare_cmd;
+mod init_wizard;
 mod listing;
 mod matrix_cmd;
 mod model_lines;
@@ -70,6 +72,9 @@ enum Command {
         /// Name of the collection (default: the folder's name)
         #[arg(long)]
         name: Option<String>,
+        /// Skip the setup wizard and write the default settings at once
+        #[arg(long)]
+        yes: bool,
     },
     /// Keep the collections up to date while their files change, printing each update
     Watch {
@@ -398,7 +403,9 @@ fn print_mcp_config(client: Client) -> Result<ExitCode> {
 
 fn run(command: Command) -> Result<ExitCode> {
     match command {
-        Command::Init { path, name } => cmd_init(path, name.as_deref()).map(|()| ExitCode::SUCCESS),
+        Command::Init { path, name, yes } => {
+            cmd_init(path, name.as_deref(), yes).map(|()| ExitCode::SUCCESS)
+        }
         Command::Sync {
             env,
             dry_run,
@@ -492,13 +499,86 @@ fn load_registry() -> Result<Registry> {
     Registry::load(&registry::default_path()?)
 }
 
-fn cmd_init(path: Option<PathBuf>, name: Option<&str>) -> Result<()> {
+fn cmd_init(path: Option<PathBuf>, name: Option<&str>, yes: bool) -> Result<()> {
     let dir = match path {
         Some(path) => cwd()?.join(path),
         None => cwd()?,
     };
+    // A folder that already has a collection keeps today's message, with no wizard.
+    if !dir.join(basamento_core::config::CONFIG_FILE).is_file()
+        && !yes
+        && name.is_none()
+        && std::io::stdin().is_terminal()
+        && std::io::stdout().is_terminal()
+    {
+        return cmd_init_wizard(&dir);
+    }
+    cmd_init_plain(&dir, name)
+}
+
+/// Runs the setup wizard: banner first, then the questions, the summary and the offers.
+fn cmd_init_wizard(dir: &Path) -> Result<()> {
+    banner::for_init()?;
+    let home = basamento_core::embed::default_home()?;
+    let tags = basamento_core::embed::remote::HttpOllamaTags::default();
+    let mut prompts = init_wizard::InquirePrompts;
+    init_wizard::run_wizard(dir, None, &mut prompts, &tags, &home, &LiveEffects).map(|_| ())
+}
+
+/// The wizard's side effects on the real machine: terminal output, files, sync and query.
+struct LiveEffects;
+
+impl init_wizard::WizardEffects for LiveEffects {
+    fn emit(&self, text: &str) -> Result<()> {
+        out_line(text)
+    }
+
+    fn write_new(
+        &self,
+        root: &Path,
+        name: Option<&str>,
+        answers: &basamento_core::recipe::Answers,
+    ) -> Result<init_wizard::WizardWritten> {
+        let mut registry = load_registry()?;
+        let (outcome, name, newly) = collections::init_collection(root, name, &mut registry)?;
+        let (InitOutcome::Created { root } | InitOutcome::AlreadyExists { root }) = outcome;
+        let config = basamento_core::recipe::write_answers(&root, answers)?;
+        let models = model_lines::for_config(&root, &config).unwrap_or_default();
+        Ok(init_wizard::WizardWritten {
+            root,
+            name,
+            newly,
+            models,
+            answers: answers.clone(),
+        })
+    }
+
+    fn sync_now(&self, written: &init_wizard::WizardWritten) -> Result<()> {
+        run_sync(&written.root, None, false, false, false, false)
+    }
+
+    fn ask_once(&self, written: &init_wizard::WizardWritten, question: &str) -> Result<()> {
+        let search = Search {
+            text: question.to_owned(),
+            json: false,
+            limit: None,
+            mode: None,
+            no_sync: false,
+            no_rerank: false,
+            filter: None,
+            names: Vec::new(),
+            all: false,
+            env: None,
+            by_document: false,
+        };
+        let selection = vec![(written.name.clone(), written.root.clone())];
+        run_search(&written.root, &selection, &search).map(|_| ())
+    }
+}
+
+fn cmd_init_plain(dir: &Path, name: Option<&str>) -> Result<()> {
     let mut registry = load_registry()?;
-    let (outcome, name, newly) = collections::init_collection(&dir, name, &mut registry)?;
+    let (outcome, name, newly) = collections::init_collection(dir, name, &mut registry)?;
     let registration = if newly {
         format!("Registered it as {name}.")
     } else {
@@ -535,17 +615,36 @@ fn cmd_sync(
     yes: bool,
     allow_empty: bool,
 ) -> Result<()> {
-    let root = collection_root(&cwd()?)?;
-    check_env([root.as_path()], env)?;
-    let models = basamento_core::config::load_env(&root, env)
+    run_sync(
+        &collection_root(&cwd()?)?,
+        env,
+        dry_run,
+        json,
+        yes,
+        allow_empty,
+    )
+}
+
+/// Syncs the collection at `root`: the same pipeline `cmd_sync` runs, so the wizard's offer
+/// to sync now behaves exactly like the command.
+fn run_sync(
+    root: &Path,
+    env: Option<&str>,
+    dry_run: bool,
+    json: bool,
+    yes: bool,
+    allow_empty: bool,
+) -> Result<()> {
+    check_env([root], env)?;
+    let models = basamento_core::config::load_env(root, env)
         .ok()
         .as_ref()
-        .and_then(|config| model_lines::for_config(&root, config));
+        .and_then(|config| model_lines::for_config(root, config));
     if let Some(lines) = models {
         err(lines);
     }
     if dry_run {
-        let preview = basamento_core::preview::preview(&root, env)?;
+        let preview = basamento_core::preview::preview(root, env)?;
         if json {
             out_line(basamento_core::preview::to_json(&preview))?;
         } else {
@@ -554,14 +653,14 @@ fn cmd_sync(
         return Ok(());
     }
     let mut registry = load_registry()?;
-    if let Some(name) = collections::ensure_registered(&root, &mut registry)? {
+    if let Some(name) = collections::ensure_registered(root, &mut registry)? {
         err_line(format_args!("Registered {} as {name}.", root.display()));
     }
     let mut progress = ProgressPrinter::default();
-    let config = basamento_core::config::load_env(&root, env)?;
-    rerank::fetch_for_command(&root, &config.retrieve, &mut |event| progress.print(&event))?;
+    let config = basamento_core::config::load_env(root, env)?;
+    rerank::fetch_for_command(root, &config.retrieve, &mut |event| progress.print(&event))?;
     let report = basamento_core::sync::sync_in_approved(
-        &root,
+        root,
         env,
         yes,
         &mut ask,
@@ -573,7 +672,7 @@ fn cmd_sync(
     if report.rebuilt {
         out_line("The index was made by an older version and could not be upgraded, so it was rebuilt from the folder.")?;
     }
-    let store = basamento_core::pipeline::open_collection_store(&root, env)?;
+    let store = basamento_core::pipeline::open_collection_store(root, env)?;
     out_line(sync_summary(&report, &store.location()))
 }
 
@@ -680,8 +779,15 @@ fn index_is_empty(selection: &[(String, std::path::PathBuf)], env: Option<&str>)
 
 fn cmd_query(search: &Search) -> Result<ExitCode> {
     let registry = load_registry()?;
-    let selection = collections::select(&registry, &search.names, search.all, &cwd()?)?;
-    let settings = multi::settings_of(&selection, search.env.as_deref())?;
+    let cwd = cwd()?;
+    let selection = collections::select(&registry, &search.names, search.all, &cwd)?;
+    run_search(&cwd, &selection, search)
+}
+
+/// Runs `search` over `selection` and shows the passages: the same runner `cmd_query` uses,
+/// so the wizard's first question behaves exactly like the command.
+fn run_search(cwd: &Path, selection: &[(String, PathBuf)], search: &Search) -> Result<ExitCode> {
+    let settings = multi::settings_of(selection, search.env.as_deref())?;
     let mode = match search.mode {
         Some(mode) => mode,
         None => settings
@@ -695,14 +801,9 @@ fn cmd_query(search: &Search) -> Result<ExitCode> {
         None => basamento_core::filter::Filter::default(),
     };
     let printer = RefCell::new(ProgressPrinter::default());
-    let reranker = rerank::for_command(
-        &cwd()?,
-        &settings.retrieve,
-        search.no_rerank,
-        &mut |event| {
-            printer.borrow_mut().print(&event);
-        },
-    )?;
+    let reranker = rerank::for_command(cwd, &settings.retrieve, search.no_rerank, &mut |event| {
+        printer.borrow_mut().print(&event);
+    })?;
     let request = multi::Request {
         text: &search.text,
         mode,
@@ -718,7 +819,7 @@ fn cmd_query(search: &Search) -> Result<ExitCode> {
         by_document: search.by_document,
     };
     let answer = multi::search(
-        &selection,
+        selection,
         &request,
         &mut |event| printer.borrow_mut().print(&event),
         &mut FreshLoader::default(),
@@ -746,7 +847,7 @@ fn cmd_query(search: &Search) -> Result<ExitCode> {
         print_hits(
             &answer.hits,
             &search.text,
-            index_is_empty(&selection, search.env.as_deref()),
+            index_is_empty(selection, search.env.as_deref()),
         )?;
     }
     for (collection, field) in &answer.missing_fields {
