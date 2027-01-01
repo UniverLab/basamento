@@ -83,7 +83,7 @@ A recipe is one set of pieces. You list the values to try under `[eval.matrix]` 
    {"query": "how often do I check the balance", "expected_sources": [{"path": "notes/scale.md", "heading": "Calibration"}]}
    ```
 
-5. **Compare the recipes.** Add the values to try to `basamento.toml`:
+5. **Compare the recipes.** On a terminal, run `basamento eval --guide` to pick what to compare with their costs, run the matrix, see a plain summary of the winner and what `tied` means, and optionally save the winner and `[eval.matrix]` (with fewer than 30 questions it refuses to save the winner and does not offer `--force`). Or add the values to try to `basamento.toml` yourself:
 
    ```toml
    [eval.matrix]

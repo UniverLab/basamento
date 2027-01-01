@@ -107,7 +107,7 @@ A missing file stops with a message that names it. The model's identity is a has
 
 | Key | Default | Meaning |
 |---|---|---|
-| `matrix` | none | A table `[eval.matrix]`: one key per setting, written as `"section.key"`, with the values that `eval --matrix` compares; see [Eval](commands.md#eval). `init` writes a commented example with `chunk.strategy` and `retrieve.mode`; uncommenting it is valid |
+| `matrix` | none | A table `[eval.matrix]`: one key per setting, written as `"section.key"`, with the values that `eval --matrix` compares (and that `eval --guide` can write); see [Eval](commands.md#eval). `init` writes a commented example with `chunk.strategy` and `retrieve.mode`; uncommenting it is valid |
 
 ## Other formats and scanned PDFs
 
