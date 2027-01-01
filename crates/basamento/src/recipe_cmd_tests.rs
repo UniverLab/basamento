@@ -198,6 +198,7 @@ fn scripted_model_change_defaults_confirm_to_no_keeps_comments_and_syncs() {
     let out = effects.output();
     assert!(out.contains("embeds every passage again"), "{out}");
     assert!(out.contains("model"), "{out}");
+    assert_eq!(out.matches(recipe::EVAL_HINT).count(), 4, "{out}");
     let saved = fs::read_to_string(dir.path().join(CONFIG_FILE)).expect("saved");
     assert!(saved.contains("# collection header"), "{saved}");
     assert!(saved.contains("# pinned"), "{saved}");

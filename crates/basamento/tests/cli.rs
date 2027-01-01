@@ -742,6 +742,10 @@ fn recipe_without_a_terminal_prints_current_recipe_and_writes_nothing() {
         "stdout: {text}"
     );
     assert!(text.contains("matches words only"), "stdout: {text}");
+    assert!(
+        text.contains("compare these options on your own documents"),
+        "stdout: {text}"
+    );
     assert_eq!(
         fs::read_to_string(dir.path().join("basamento.toml")).expect("config"),
         original

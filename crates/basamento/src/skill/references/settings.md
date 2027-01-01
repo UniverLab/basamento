@@ -40,6 +40,8 @@ Costs use four words: **re-read** (the files are parsed again), **re-embed** (pa
 
 Remote providers send the passages, and each question, to the service. `sync` names the host and asks first. A remote provider costs money per token: set `price_per_million_tokens` so the estimate is shown.
 
+The medium model downloads more and is slower to index than the small default, but tends to find better matches. When documents and questions are in different languages, also try `meaning` and compare it with `basamento eval --matrix`. The way to decide is to compare the options on the user's own documents and questions with `basamento eval --matrix` (or `eval --guide` on a terminal).
+
 ## Storing the index
 
 | Key | Default | Re-read | Re-embed | Download | Query time |
@@ -60,7 +62,7 @@ A store change needs a server, a URL in an environment variable, and an answer f
 | `retrieve.rerank` | `"none"` | no | none | the cross-encoder, about 471 MB, once | the second pass reads each candidate |
 | `retrieve.rerank_candidates` | `50` | no | none | none | more candidates read, from 5 to 200 |
 
-Changing `retrieve` parses and embeds nothing, so it is the cheapest axis to measure. `retrieve.alpha` only affects hybrid search; words and meaning ignore it. `query --no-rerank` leaves the second pass out for one search.
+Changing `retrieve` parses and embeds nothing, so it is the cheapest axis to measure. `retrieve.alpha` only affects hybrid search; words and meaning ignore it. `query --no-rerank` leaves the second pass out for one search. The second pass adds seconds to every question.
 
 ## Choosing an order
 

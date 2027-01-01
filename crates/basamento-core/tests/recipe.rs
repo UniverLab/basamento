@@ -13,13 +13,16 @@ use basamento_core::embed::remote::{HttpOllamaTags, OllamaModel, OllamaTags};
 use basamento_core::embed::MODEL_ID;
 use basamento_core::error::Result;
 use basamento_core::recipe::{
-    apply_answers, file_type_options, goal_options, language_options, mode_options, model_options,
-    redo, rerank_options, runtime_options, write_answers, Answers, FileType, Goal, Language,
-    Question, Redo, Runtime, MEASURED_MACHINE, NOT_MEASURED, OPENAI_KEY_ENV, OPENAI_MODELS,
-    QUESTIONS,
+    apply_answers, describe_answers, file_type_options, goal_options, language_options,
+    mode_options, model_options, model_tradeoff, redo, rerank_options, runtime_options,
+    second_pass_sentence, write_answers, Answers, FileType, Goal, Language, Question, Redo,
+    Runtime, CROSS_LANG_WORDS_WARNING, EVAL_HINT, MEASURED_MACHINE, MODEL_TRADEOFF_BASE,
+    MODEL_TRADEOFF_SMALL, NOT_MEASURED, OPENAI_KEY_ENV, OPENAI_MODELS, QUESTIONS, RERANK_TIME,
+    SECOND_PASS_NOTE, TRY_MEANING_HINT,
 };
 use basamento_core::rerank;
 use basamento_core::scan::IGNORE_FILE;
+use basamento_core::status::size_text;
 use basamento_core::{init, Error};
 use tempfile::TempDir;
 
@@ -163,6 +166,94 @@ fn measured_costs_appear_only_where_measured_and_others_say_not_measured() {
     assert!(on.cost.time.contains("4 seconds"), "{}", on.cost.time);
     assert!(on.cost.time.contains("14"), "{}", on.cost.time);
     assert_eq!(on.cost.machine, Some(MEASURED_MACHINE));
+}
+
+#[test]
+fn tradeoff_texts_name_costs_and_point_to_eval_matrix() {
+    let tags = empty_fake_tags();
+    let models = model_options(Runtime::Onnx, Goal::Speed, None, &tags).expect("onnx models");
+
+    let small = models.iter().find(|m| m.id == MODEL_ID).expect("small");
+    assert_eq!(model_tradeoff(&small.id), Some(MODEL_TRADEOFF_SMALL));
+    assert!(
+        small.label.contains(MODEL_TRADEOFF_SMALL),
+        "{}",
+        small.label
+    );
+    let small_entry = catalogue::find(MODEL_ID).expect("small entry");
+    let small_size = size_text(small_entry.model.bytes + small_entry.tokenizer.bytes);
+    assert!(small.label.contains(&small_size), "{}", small.label);
+
+    let base_id = "intfloat/multilingual-e5-base";
+    let base = models.iter().find(|m| m.id == base_id).expect("base");
+    assert_eq!(model_tradeoff(&base.id), Some(MODEL_TRADEOFF_BASE));
+    assert!(base.label.contains(MODEL_TRADEOFF_BASE), "{}", base.label);
+    let base_entry = catalogue::find(base_id).expect("base entry");
+    let base_size = size_text(base_entry.model.bytes + base_entry.tokenizer.bytes);
+    assert!(base.label.contains(&base_size), "{}", base.label);
+    assert_ne!(small_size, base_size);
+
+    for other in models
+        .iter()
+        .filter(|m| m.id != MODEL_ID && m.id != base_id)
+    {
+        assert_eq!(model_tradeoff(&other.id), None);
+        assert!(
+            !other.label.contains(MODEL_TRADEOFF_SMALL),
+            "{}",
+            other.label
+        );
+        assert!(
+            !other.label.contains(MODEL_TRADEOFF_BASE),
+            "{}",
+            other.label
+        );
+    }
+
+    let reranks = rerank_options(Goal::Quality);
+    let on = reranks
+        .iter()
+        .find(|r| r.id == rerank::MODEL_NAME)
+        .expect("on");
+    assert!(on.label.contains(SECOND_PASS_NOTE), "{}", on.label);
+    assert!(
+        on.label.contains("adds seconds to every question"),
+        "{}",
+        on.label
+    );
+    assert!(on.label.contains(RERANK_TIME), "{}", on.label);
+    assert!(on.label.contains(MEASURED_MACHINE), "{}", on.label);
+    assert!(on.label.contains(&second_pass_sentence()), "{}", on.label);
+    assert!(!on.label.contains(".."), "{}", on.label);
+    let off = reranks.iter().find(|r| r.id == rerank::NONE).expect("off");
+    assert!(!off.label.contains(SECOND_PASS_NOTE), "{}", off.label);
+
+    let different = mode_options(Language::Different);
+    let hybrid = different.iter().find(|o| o.id == "hybrid").expect("hybrid");
+    assert!(hybrid.label.contains(TRY_MEANING_HINT), "{}", hybrid.label);
+    let words = different.iter().find(|o| o.id == "words").expect("words");
+    assert_eq!(words.warning.as_deref(), Some(CROSS_LANG_WORDS_WARNING));
+    let same = mode_options(Language::Same);
+    let same_hybrid = same.iter().find(|o| o.id == "hybrid").expect("hybrid");
+    assert!(
+        !same_hybrid.label.contains(TRY_MEANING_HINT),
+        "{}",
+        same_hybrid.label
+    );
+
+    let home = TempDir::new().expect("home");
+    let summary = describe_answers(&Answers::recommended(), home.path());
+    assert!(summary.contains(EVAL_HINT), "{summary}");
+
+    let changes_summary = basamento_core::recipe::current::describe_changes(
+        &[basamento_core::recipe::current::Change {
+            field: "model",
+            from: MODEL_ID.to_owned(),
+            to: base_id.to_owned(),
+        }],
+        Redo::EmbedAgain,
+    );
+    assert!(changes_summary.contains(EVAL_HINT), "{changes_summary}");
 }
 
 #[test]

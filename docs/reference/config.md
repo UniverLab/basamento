@@ -72,6 +72,8 @@ Every key of `basamento.toml` with its default, and the settings that go with th
 | intfloat/multilingual-e5-base | MIT | about 1.13 GB | 768 | 512 | Larger multilingual embeddings with wider vectors. |
 | sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2 | Apache-2.0 | about 480 MB | 384 | 128 | A compact multilingual model with shorter inputs. |
 
+The medium model downloads more and is slower to index, but tends to find better matches; the small one is quicker to index. The way to decide is to compare them on your own documents and questions with `basamento eval --matrix` (or `eval --guide` on a terminal).
+
 An own model is declared as a table per model, and `model` names it:
 
 - `[embed.local.<name>]` holds `dir`, the folder that holds `model.onnx`, `tokenizer.json` and any external data file the model names. A relative `dir` is taken from the folder of `basamento.toml`; symlinks are followed.
@@ -359,7 +361,7 @@ Passages go in batches of 64 texts. `watch` does not send to a remote service: i
 
 `respect_gitignore` is `false` by default, so files that git ignores are indexed. Set it to `true` to leave them out as well. `alpha` at 0.5 is the even split of hybrid search; words get the rest. Words and meaning searches ignore it.
 
-`rerank = "cross-encoder/mmarco-mMiniLMv2-L12-H384-v1"` adds a second pass: a cross-encoder reads the question with each of the best `rerank_candidates` results and orders them by its score, with the previous place kept. It reads the passage each result matched: with `[chunk] parent = true` that is the small passage, not the whole parent, and a text longer than the model takes is cut at its end. The model is about 471 MB and runs on this machine; `sync` or `query` says its size and downloads it on first use (`sync` fetches it before it indexes), and the MCP server never downloads it: without the file it answers without the second pass and says so in `notice`. `query --no-rerank` leaves the second pass out for one search. Each result then shows `rerank_score` and `previous_rank` in the JSON. It is off by default.
+`rerank = "cross-encoder/mmarco-mMiniLMv2-L12-H384-v1"` adds a second pass: a cross-encoder reads the question with each of the best `rerank_candidates` results and orders them by its score, with the previous place kept. It reads the passage each result matched: with `[chunk] parent = true` that is the small passage, not the whole parent, and a text longer than the model takes is cut at its end. The model is about 471 MB and runs on this machine; `sync` or `query` says its size and downloads it on first use (`sync` fetches it before it indexes), and the MCP server never downloads it: without the file it answers without the second pass and says so in `notice`. `query --no-rerank` leaves the second pass out for one search. Each result then shows `rerank_score` and `previous_rank` in the JSON. It is off by default. The second pass adds seconds to every question: about 4 seconds per question (14 with one thread), measured on a 6-core 12-thread Ryzen 5 7500F.
 
 #### Should you turn rerank on?
 

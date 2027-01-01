@@ -8,7 +8,7 @@ use toml::Value;
 use super::{Outcome, Row, MAX_SLOWDOWN, WEAK_BELOW};
 use crate::config::{self, Config};
 use crate::embed::catalogue;
-use crate::recipe::RERANK_TIME;
+use crate::recipe::{model_tradeoff, second_pass_sentence, TRY_MEANING_HINT};
 use crate::rerank;
 use crate::status::size_text;
 
@@ -68,8 +68,9 @@ pub fn axis_label(axis: Axis) -> String {
             "Search mode (retrieve.mode) — no download, no re-embedding".to_owned()
         }
         Axis::RetrieveRerank => format!(
-            "Second pass (retrieve.rerank) — no re-embedding; downloads {} on first use; {RERANK_TIME}",
-            size_text(rerank_download_bytes())
+            "Second pass (retrieve.rerank) — no re-embedding; downloads {} on first use; {}",
+            size_text(rerank_download_bytes()),
+            second_pass_sentence()
         ),
         Axis::EmbedModel => {
             "Embedding model (embed.model) — embeds every passage again; downloads each model not yet on disk"
@@ -104,9 +105,14 @@ pub fn choices(axis: Axis) -> Vec<Choice> {
                 } else {
                     "no download, no re-embedding"
                 };
+                let extra = if name == "meaning" {
+                    format!(". {TRY_MEANING_HINT}")
+                } else {
+                    String::new()
+                };
                 Choice {
                     value: name.to_owned(),
-                    label: format!("{name} — {cost}"),
+                    label: format!("{name} — {cost}{extra}"),
                 }
             })
             .collect(),
@@ -118,9 +124,10 @@ pub fn choices(axis: Axis) -> Vec<Choice> {
             Choice {
                 value: rerank::MODEL_NAME.to_owned(),
                 label: format!(
-                    "{} — downloads {}; {RERANK_TIME}",
+                    "{} — downloads {}; {}",
                     rerank::MODEL_NAME,
-                    size_text(rerank_download_bytes())
+                    size_text(rerank_download_bytes()),
+                    second_pass_sentence()
                 ),
             },
         ],
@@ -128,13 +135,21 @@ pub fn choices(axis: Axis) -> Vec<Choice> {
             .iter()
             .map(|entry| {
                 let bytes = entry.model.bytes + entry.tokenizer.bytes;
-                Choice {
-                    value: entry.id.to_owned(),
-                    label: format!(
+                let label = match model_tradeoff(entry.id) {
+                    Some(tradeoff) => format!(
+                        "{} — downloads {}; embeds every passage again. {tradeoff}",
+                        entry.id,
+                        size_text(bytes)
+                    ),
+                    None => format!(
                         "{} — downloads {}; embeds every passage again",
                         entry.id,
                         size_text(bytes)
                     ),
+                };
+                Choice {
+                    value: entry.id.to_owned(),
+                    label,
                 }
             })
             .collect(),
@@ -289,7 +304,7 @@ mod tests {
         assert_eq!(ALL.len(), 4);
         assert!(axis_label(Axis::ChunkStrategy).contains("embeds"));
         assert!(axis_label(Axis::RetrieveMode).contains("no re-embedding"));
-        assert!(axis_label(Axis::RetrieveRerank).contains(RERANK_TIME));
+        assert!(axis_label(Axis::RetrieveRerank).contains(crate::recipe::RERANK_TIME));
         assert!(axis_label(Axis::EmbedModel).contains("downloads"));
 
         let strategies: Vec<String> = choices(Axis::ChunkStrategy)
@@ -308,7 +323,7 @@ mod tests {
         assert_eq!(reranks.len(), 2);
         assert_eq!(reranks[0].value, rerank::NONE);
         assert_eq!(reranks[1].value, rerank::MODEL_NAME);
-        assert!(reranks[1].label.contains(RERANK_TIME));
+        assert!(reranks[1].label.contains(crate::recipe::RERANK_TIME));
         assert!(reranks[1]
             .label
             .contains(&size_text(rerank_download_bytes())));
@@ -320,6 +335,82 @@ mod tests {
             let expected = size_text(entry.model.bytes + entry.tokenizer.bytes);
             assert!(choice.label.contains(&expected), "{}", choice.label);
             assert!(choice.label.contains("embeds every passage again"));
+        }
+    }
+
+    #[test]
+    fn choices_reuse_recipe_tradeoff_wording() {
+        use crate::embed::MODEL_ID;
+        use crate::recipe::{
+            MEASURED_MACHINE, MODEL_TRADEOFF_BASE, MODEL_TRADEOFF_SMALL, RERANK_TIME,
+            SECOND_PASS_NOTE,
+        };
+
+        let rerank_axis = axis_label(Axis::RetrieveRerank);
+        assert!(rerank_axis.contains(SECOND_PASS_NOTE), "{rerank_axis}");
+        assert!(rerank_axis.contains(RERANK_TIME), "{rerank_axis}");
+        assert!(rerank_axis.contains(MEASURED_MACHINE), "{rerank_axis}");
+        assert!(
+            rerank_axis.contains(&second_pass_sentence()),
+            "{rerank_axis}"
+        );
+        assert!(!rerank_axis.contains(".."), "{rerank_axis}");
+
+        let models = choices(Axis::EmbedModel);
+        let small = models
+            .iter()
+            .find(|choice| choice.value == MODEL_ID)
+            .expect("small");
+        assert!(
+            small.label.contains(MODEL_TRADEOFF_SMALL),
+            "{}",
+            small.label
+        );
+        let base = models
+            .iter()
+            .find(|choice| choice.value == "intfloat/multilingual-e5-base")
+            .expect("base");
+        assert!(base.label.contains(MODEL_TRADEOFF_BASE), "{}", base.label);
+        for other in models
+            .iter()
+            .filter(|choice| choice.value != MODEL_ID)
+            .filter(|choice| choice.value != "intfloat/multilingual-e5-base")
+        {
+            assert!(
+                !other.label.contains(MODEL_TRADEOFF_SMALL),
+                "{}",
+                other.label
+            );
+            assert!(
+                !other.label.contains(MODEL_TRADEOFF_BASE),
+                "{}",
+                other.label
+            );
+        }
+
+        let reranks = choices(Axis::RetrieveRerank);
+        let on = reranks
+            .iter()
+            .find(|choice| choice.value == rerank::MODEL_NAME)
+            .expect("on");
+        assert!(on.label.contains(SECOND_PASS_NOTE), "{}", on.label);
+        assert!(on.label.contains(RERANK_TIME), "{}", on.label);
+        assert!(on.label.contains(MEASURED_MACHINE), "{}", on.label);
+        assert!(on.label.contains(&second_pass_sentence()), "{}", on.label);
+        assert!(!on.label.contains(".."), "{}", on.label);
+
+        let modes = choices(Axis::RetrieveMode);
+        let meaning = modes
+            .iter()
+            .find(|choice| choice.value == "meaning")
+            .expect("meaning");
+        assert!(
+            meaning.label.contains(TRY_MEANING_HINT),
+            "{}",
+            meaning.label
+        );
+        for other in modes.iter().filter(|choice| choice.value != "meaning") {
+            assert!(!other.label.contains(TRY_MEANING_HINT), "{}", other.label);
         }
     }
 

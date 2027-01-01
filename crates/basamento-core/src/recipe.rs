@@ -49,6 +49,25 @@ pub const OPENAI_MODELS: &[&str] = &["text-embedding-3-small", "text-embedding-3
 pub const CROSS_LANG_WORDS_WARNING: &str =
     "Words only misses matches across different languages; use both or meaning instead.";
 
+/// How to decide between the embedding models, the search modes and the second pass:
+/// compare them on your own documents and questions.
+pub const EVAL_HINT: &str = "The way to decide is to compare these options on your own documents and questions with `basamento eval --matrix` (or `eval --guide` on a terminal).";
+
+/// What the small embedding model trades away against the medium one, in everyday words.
+pub const MODEL_TRADEOFF_SMALL: &str =
+    "The small one: quicker to index, but tends to find fewer of the right passages.";
+
+/// What the medium embedding model trades away against the small one, in everyday words.
+pub const MODEL_TRADEOFF_BASE: &str =
+    "The medium one: downloads more and is slower to index, but tends to find better matches.";
+
+/// What turning the second pass on costs, in everyday words; the measured figure and the
+/// machine come from [`RERANK_TIME`] and [`MEASURED_MACHINE`] at each use site.
+pub const SECOND_PASS_NOTE: &str = "The second pass adds seconds to every question";
+
+/// Shown with the search mode choices when documents and questions use different languages.
+pub const TRY_MEANING_HINT: &str = "When documents and questions are in different languages, also try `meaning` and compare it with `basamento eval --matrix`.";
+
 /// Every question a setup wizard asks, in order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Question {
@@ -391,6 +410,27 @@ pub fn model_options(
     }
 }
 
+/// Id of the medium embedding model the wizard compares against the small default.
+const BASE_MODEL_ID: &str = "intfloat/multilingual-e5-base";
+
+/// The embedding-model tradeoff for `id`, if it names one of the two compared models.
+#[must_use]
+pub fn model_tradeoff(id: &str) -> Option<&'static str> {
+    if id == MODEL_ID {
+        Some(MODEL_TRADEOFF_SMALL)
+    } else if id == BASE_MODEL_ID {
+        Some(MODEL_TRADEOFF_BASE)
+    } else {
+        None
+    }
+}
+
+/// The second-pass cost in one sentence, with the measured figure and machine.
+#[must_use]
+pub fn second_pass_sentence() -> String {
+    format!("{SECOND_PASS_NOTE}: {RERANK_TIME}, measured on a {MEASURED_MACHINE}.")
+}
+
 fn onnx_model_options() -> Vec<OptionItem> {
     catalogue::CATALOGUE
         .iter()
@@ -407,14 +447,24 @@ fn onnx_model_options() -> Vec<OptionItem> {
             } else {
                 Cost::unmeasured(Some(bytes))
             };
-            OptionItem {
-                id: entry.id.to_owned(),
-                label: format!(
+            let label = match model_tradeoff(entry.id) {
+                Some(tradeoff) => format!(
+                    "{} ({}) — {} {}",
+                    entry.id,
+                    size_text(bytes),
+                    entry.description,
+                    tradeoff
+                ),
+                None => format!(
                     "{} ({}) — {}",
                     entry.id,
                     size_text(bytes),
                     entry.description
                 ),
+            };
+            OptionItem {
+                id: entry.id.to_owned(),
+                label,
                 recommended: is_default,
                 cost,
                 warning: None,
@@ -462,9 +512,11 @@ fn openai_model_options() -> Vec<OptionItem> {
 pub fn mode_options(language: Language) -> Vec<OptionItem> {
     let different = language == Language::Different;
     let hybrid_label = if different {
-        "Both words and meaning (recommended across languages; meaning also works well)"
+        format!(
+            "Both words and meaning (recommended across languages; meaning also works well). {TRY_MEANING_HINT}"
+        )
     } else {
-        "Both words and meaning"
+        "Both words and meaning".to_owned()
     };
     vec![
         OptionItem {
@@ -509,7 +561,12 @@ pub fn rerank_options(goal: Goal) -> Vec<OptionItem> {
         },
         OptionItem {
             id: rerank::MODEL_NAME.to_owned(),
-            label: format!("On ({}, {})", rerank::MODEL_NAME, size_text(rerank_bytes)),
+            label: format!(
+                "On ({}, {}) — {}",
+                rerank::MODEL_NAME,
+                size_text(rerank_bytes),
+                second_pass_sentence()
+            ),
             recommended: goal == Goal::Quality,
             cost: Cost {
                 download_bytes: Some(rerank_bytes),
@@ -862,11 +919,12 @@ fn privacy_text(answers: &Answers) -> String {
 }
 
 /// A plain-words summary of `answers`: what is read, which model runs where, what the first
-/// sync downloads, how search works, and whether text leaves this machine.
+/// sync downloads, how search works, whether text leaves this machine, and how to decide
+/// between the options.
 #[must_use]
 pub fn describe_answers(answers: &Answers, home: &Path) -> String {
     format!(
-        "Reads {}.\nEmbedding model {} runs {}.\nDownloads {}.\nSearch {}.\n{}",
+        "Reads {}.\nEmbedding model {} runs {}.\nDownloads {}.\nSearch {}.\n{}\n{EVAL_HINT}",
         file_types_text(answers),
         answers.model,
         model_where(answers),

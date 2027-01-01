@@ -12,7 +12,7 @@ use basamento_core::embed::load_for_collection;
 use basamento_core::matrix::cli::{self, Request};
 use basamento_core::matrix::guide::{self, Axis, Matrix};
 use basamento_core::matrix::{self, grid, table, Outcome, Plan, LIMIT, WEAK_BELOW};
-use basamento_core::{collection_root, eval, eval_add, pipeline, Error, Result};
+use basamento_core::{collection_root, eval, eval_add, pipeline, recipe, Error, Result};
 
 use super::compare_cmd::qa_source;
 use super::eval_wizard::{self, InquireEvalPrompts};
@@ -293,6 +293,7 @@ fn ensure_questions(
 
 /// Prompts for which axes and values to compare, returning `None` when cancelled or empty.
 fn choose_matrix(prompts: &mut dyn GuidePrompts) -> Result<Option<Matrix>> {
+    prompts.emit(recipe::EVAL_HINT)?;
     let axis_labels: Vec<String> = guide::ALL
         .iter()
         .map(|axis| guide::axis_label(*axis))
@@ -398,6 +399,7 @@ mod tests {
         confirm_prompts: Vec<String>,
         confirm_defaults: Vec<bool>,
         emitted: Vec<String>,
+        multi_options: Vec<Vec<String>>,
     }
 
     impl ScriptedPrompts {
@@ -408,6 +410,7 @@ mod tests {
                 confirm_prompts: Vec::new(),
                 confirm_defaults: Vec::new(),
                 emitted: Vec::new(),
+                multi_options: Vec::new(),
             }
         }
     }
@@ -416,8 +419,9 @@ mod tests {
         fn multi_select(
             &mut self,
             _prompt: &str,
-            _options: &[String],
+            options: &[String],
         ) -> Result<Option<Vec<usize>>> {
+            self.multi_options.push(options.to_vec());
             Ok(self.multi.pop_front().unwrap_or(None))
         }
 
@@ -675,6 +679,51 @@ mod tests {
             "{:?}",
             prompts.emitted
         );
+    }
+
+    #[test]
+    fn choosing_embed_model_shows_eval_hint_and_tradeoff_labels() {
+        let dir = tempfile::TempDir::new().expect("temp dir");
+        // Pick the embedding model axis (index 3) with both compared values; run, skip saving.
+        let mut prompts = ScriptedPrompts::new(
+            vec![Some(vec![3]), Some(vec![0, 1])],
+            vec![Some(true), Some(false), Some(false)],
+        );
+        let effects = FakeEffects::new(30, 30, 30);
+        run_guide(&ctx(dir.path(), true), &mut prompts, &effects).expect("runs");
+        assert!(
+            prompts
+                .emitted
+                .iter()
+                .any(|line| line.contains(recipe::EVAL_HINT)),
+            "{:?}",
+            prompts.emitted
+        );
+        let axes = prompts.multi_options.first().expect("axis options");
+        assert!(
+            axes.iter()
+                .any(|label| label.contains(&recipe::second_pass_sentence())),
+            "{axes:?}"
+        );
+        let values = prompts.multi_options.get(1).expect("value options");
+        assert!(
+            values
+                .iter()
+                .any(|label| label.contains(recipe::MODEL_TRADEOFF_SMALL)),
+            "{values:?}"
+        );
+        assert!(
+            values
+                .iter()
+                .any(|label| label.contains(recipe::MODEL_TRADEOFF_BASE)),
+            "{values:?}"
+        );
+        assert!(
+            prompts.emitted.iter().any(|line| line.contains("Winner:")),
+            "{:?}",
+            prompts.emitted
+        );
+        assert!(effects.matrix_saved.borrow().is_none());
     }
 
     #[test]

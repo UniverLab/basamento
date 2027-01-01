@@ -489,6 +489,15 @@ pub fn ask_questions_with(
             total,
             question.label()
         ))?;
+        if matches!(
+            question,
+            Question::Model | Question::Mode | Question::Rerank
+        ) {
+            effects.emit(recipe::EVAL_HINT)?;
+        }
+        if *question == Question::Mode && answers.language == Language::Different {
+            effects.emit(recipe::TRY_MEANING_HINT)?;
+        }
         if ask_question(prompts, tags, *question, answers, state.as_mut())?.is_none() {
             return Ok(AskOutcome::Cancelled);
         }
@@ -806,6 +815,33 @@ mod tests {
         let summary = recipe::describe_answers(&remote, home.path());
         assert!(summary.contains("leaves this machine"), "{summary}");
         assert!(summary.contains("http://example.com:11434"), "{summary}");
+    }
+
+    #[test]
+    fn wizard_points_to_eval_matrix_and_suggests_meaning_across_languages() {
+        let dir = TempDir::new().expect("temp dir");
+        let picks: Vec<Option<usize>> = recommended_picks().into_iter().map(Some).collect();
+        let mut prompts = scripted(picks, vec![Some(true), Some(false), Some(false)], vec![]);
+        let effects = fake_effects();
+        run_test_wizard(&dir, &mut prompts, &effects).expect("wizard");
+        let emitted = effects.emitted.borrow().join("\n");
+        assert_eq!(emitted.matches(recipe::EVAL_HINT).count(), 4, "{emitted}");
+        assert!(!emitted.contains(recipe::TRY_MEANING_HINT), "{emitted}");
+
+        let dir = TempDir::new().expect("temp dir");
+        let mut different_picks = recommended_picks();
+        different_picks[1] = 1;
+        let picks: Vec<Option<usize>> = different_picks.into_iter().map(Some).collect();
+        let mut prompts = scripted(picks, vec![Some(true), Some(false), Some(false)], vec![]);
+        let effects = fake_effects();
+        let outcome = run_test_wizard(&dir, &mut prompts, &effects).expect("wizard");
+        let WizardOutcome::Written(written) = outcome else {
+            panic!("wizard wrote nothing");
+        };
+        assert_eq!(written.answers.language, Language::Different);
+        let emitted = effects.emitted.borrow().join("\n");
+        assert_eq!(emitted.matches(recipe::EVAL_HINT).count(), 4, "{emitted}");
+        assert!(emitted.contains(recipe::TRY_MEANING_HINT), "{emitted}");
     }
 
     #[test]

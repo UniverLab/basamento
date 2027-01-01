@@ -225,7 +225,8 @@ fn field_label(field: &'static str) -> &'static str {
     }
 }
 
-/// Formats `diff` and the `verdict` of the next sync for display before writing.
+/// Formats `diff`, the `verdict` of the next sync, and how to compare options on your own
+/// documents and questions for display before writing.
 #[must_use]
 pub fn describe_changes(diff: &[Change], verdict: Redo) -> String {
     let mut lines = vec!["Changes:".to_owned()];
@@ -238,6 +239,7 @@ pub fn describe_changes(diff: &[Change], verdict: Redo) -> String {
         ));
     }
     lines.push(redo_text(verdict).to_owned());
+    lines.push(super::EVAL_HINT.to_owned());
     lines.join("\n")
 }
 
