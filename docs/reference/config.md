@@ -68,11 +68,11 @@ Every key of `basamento.toml` with its default, and the settings that go with th
 
 | Model | Licence | Download | Dimensions | Token limit | Description |
 |---|---|---|---|---|---|
-| intfloat/multilingual-e5-small (default) | MIT | about 487 MB | 384 | 512 | Small multilingual embeddings; the default model. |
-| intfloat/multilingual-e5-base | MIT | about 1.13 GB | 768 | 512 | Larger multilingual embeddings with wider vectors. |
-| sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2 | Apache-2.0 | about 480 MB | 384 | 128 | A compact multilingual model with shorter inputs. |
+| intfloat/multilingual-e5-small (default) | MIT | about 487 MB | 384 | 512 | Small multilingual model; the default. |
+| intfloat/multilingual-e5-base | MIT | about 1.13 GB | 768 | 512 | Larger multilingual model. |
+| sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2 | Apache-2.0 | about 480 MB | 384 | 128 | Compact multilingual model. |
 
-The medium model downloads more and is slower to index, but tends to find better matches; the small one is quicker to index. The way to decide is to compare them on your own documents and questions with `basamento eval --matrix` (or `eval --guide` on a terminal).
+The medium model is larger and slower to index, but tends to find better matches; the small one is quicker to index. Compare these choices on your own documents and questions with `basamento eval --matrix`.
 
 An own model is declared as a table per model, and `model` names it:
 
