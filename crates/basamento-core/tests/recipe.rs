@@ -13,10 +13,10 @@ use basamento_core::embed::remote::{HttpOllamaTags, OllamaModel, OllamaTags};
 use basamento_core::embed::MODEL_ID;
 use basamento_core::error::Result;
 use basamento_core::recipe::{
-    apply_answers, describe_answers, file_type_options, goal_options, language_options,
+    apply_answers, describe_answers, file_type_options, format, goal_options, language_options,
     mode_options, model_options, model_tradeoff, redo, rerank_options, runtime_options,
-    second_pass_sentence, write_answers, Answers, FileType, Goal, Language, Question, Redo,
-    Runtime, CROSS_LANG_WORDS_WARNING, EVAL_HINT, MEASURED_MACHINE, MODEL_TRADEOFF_BASE,
+    write_answers, Answers, Cost, FileType, Goal, Language, OptionItem, Question, Redo, Runtime,
+    CROSS_LANG_WORDS_WARNING, EVAL_HINT, MEASURED_MACHINE, MODEL_TRADEOFF_BASE,
     MODEL_TRADEOFF_SMALL, NOT_MEASURED, OPENAI_KEY_ENV, OPENAI_MODELS, QUESTIONS, RERANK_TIME,
     SECOND_PASS_NOTE, TRY_MEANING_HINT,
 };
@@ -166,6 +166,102 @@ fn measured_costs_appear_only_where_measured_and_others_say_not_measured() {
     assert!(on.cost.time.contains("4 seconds"), "{}", on.cost.time);
     assert!(on.cost.time.contains("14"), "{}", on.cost.time);
     assert_eq!(on.cost.machine, Some(MEASURED_MACHINE));
+
+    let goals = goal_options();
+    let quality = goals.iter().find(|g| g.id == "quality").expect("quality");
+    assert_eq!(quality.cost, on.cost);
+    let quality_text = format::format_option(quality, false);
+    assert!(!quality_text.contains("no download"), "{quality_text}");
+    assert!(
+        quality_text.contains(&size_text(rerank::MODEL.bytes + rerank::TOKENIZER.bytes)),
+        "{quality_text}"
+    );
+    assert!(quality_text.contains(RERANK_TIME), "{quality_text}");
+    assert!(
+        quality_text.contains("memory not measured"),
+        "{quality_text}"
+    );
+}
+
+#[test]
+fn format_cost_and_format_option_hide_empty_costs_and_name_unmeasured_parts() {
+    assert_eq!(format::format_cost(&Cost::unmeasured(None)), None);
+    assert_eq!(
+        format::format_cost(&Cost::unmeasured(Some(1024 * 1024))),
+        Some("1.0 MB".to_owned())
+    );
+    assert_eq!(
+        format::format_cost(&Cost {
+            download_bytes: Some(1024 * 1024),
+            memory: NOT_MEASURED,
+            time: "4 s",
+            machine: Some(MEASURED_MACHINE),
+        }),
+        Some("1.0 MB; memory not measured · 4 s".to_owned())
+    );
+    assert_eq!(
+        format::format_cost(&Cost {
+            download_bytes: None,
+            memory: "1 GB",
+            time: NOT_MEASURED,
+            machine: Some(MEASURED_MACHINE),
+        }),
+        Some("1 GB · time not measured".to_owned())
+    );
+    assert_eq!(
+        format::format_cost(&Cost {
+            download_bytes: None,
+            memory: NOT_MEASURED,
+            time: NOT_MEASURED,
+            machine: Some(MEASURED_MACHINE),
+        }),
+        Some("memory not measured · time not measured".to_owned())
+    );
+
+    let speed = goal_options()
+        .into_iter()
+        .find(|g| g.id == "speed")
+        .expect("speed");
+    let speed_text = format::format_option(&speed, true);
+    assert!(
+        speed_text.starts_with("Speed (recommended) (current): "),
+        "{speed_text}"
+    );
+    assert!(!speed_text.contains("no download"), "{speed_text}");
+    assert!(!speed_text.contains(" — "), "{speed_text}");
+
+    let bare = OptionItem {
+        id: "bare".to_owned(),
+        label: "Plain choice".to_owned(),
+        recommended: false,
+        cost: Cost::unmeasured(None),
+        warning: None,
+        env_var: None,
+    };
+    assert_eq!(format::format_option(&bare, false), "Plain choice");
+
+    let tags = empty_fake_tags();
+    for options in [
+        file_type_options(),
+        language_options(),
+        goal_options(),
+        runtime_options(),
+        mode_options(Language::Same),
+        mode_options(Language::Different),
+        rerank_options(Goal::Speed),
+        rerank_options(Goal::Quality),
+        model_options(Runtime::Onnx, Goal::Speed, None, &tags).expect("onnx"),
+        model_options(Runtime::OpenAi, Goal::Speed, None, &tags).expect("openai"),
+    ] {
+        for option in &options {
+            let rendered = format::format_option(option, false);
+            assert!(!rendered.contains("no download"), "{rendered}");
+            let without_named = rendered
+                .replace("memory not measured", "")
+                .replace("time not measured", "");
+            assert!(!without_named.contains(NOT_MEASURED), "{rendered}");
+        }
+    }
 }
 
 #[test]
@@ -215,15 +311,16 @@ fn tradeoff_texts_name_costs_and_point_to_eval_matrix() {
         .iter()
         .find(|r| r.id == rerank::MODEL_NAME)
         .expect("on");
-    assert!(on.label.contains(SECOND_PASS_NOTE), "{}", on.label);
     assert!(
-        on.label.contains("adds seconds to every question"),
+        on.label.contains("reorders the best search results"),
         "{}",
         on.label
     );
-    assert!(on.label.contains(RERANK_TIME), "{}", on.label);
-    assert!(on.label.contains(MEASURED_MACHINE), "{}", on.label);
-    assert!(on.label.contains(&second_pass_sentence()), "{}", on.label);
+    assert!(!on.label.contains(SECOND_PASS_NOTE), "{}", on.label);
+    let rendered = format::format_option(on, false);
+    assert!(rendered.contains(RERANK_TIME), "{rendered}");
+    assert!(rendered.contains("memory not measured"), "{rendered}");
+    assert_eq!(rendered.matches("MB").count(), 1, "{rendered}");
     assert!(!on.label.contains(".."), "{}", on.label);
     let off = reranks.iter().find(|r| r.id == rerank::NONE).expect("off");
     assert!(!off.label.contains(SECOND_PASS_NOTE), "{}", off.label);

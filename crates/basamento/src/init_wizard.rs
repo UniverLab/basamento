@@ -7,7 +7,6 @@ use basamento_core::embed::remote::OllamaTags;
 use basamento_core::recipe::{
     self, Answers, Cost, FileType, Goal, Language, OptionItem, Question, Runtime, QUESTIONS,
 };
-use basamento_core::status::size_text;
 use basamento_core::{Error, Result};
 
 /// Said when nothing is written because the person cancelled or declined.
@@ -59,6 +58,17 @@ pub trait WizardPrompts {
     ) -> Result<Option<usize>> {
         self.select(question, options)
     }
+    /// Asks `question` with `options`, preselecting `current` (or the recommended option when
+    /// `prefer_recommended` is true) while keeping the `(current)` label on `current`.
+    fn select_options(
+        &mut self,
+        question: Question,
+        options: &[OptionItem],
+        current: Option<&str>,
+        _prefer_recommended: bool,
+    ) -> Result<Option<usize>> {
+        self.select_with_default(question, options, current)
+    }
     /// Asks a yes-or-no `prompt`.
     fn confirm(&mut self, prompt: &str) -> Result<Option<bool>>;
     /// Asks a yes-or-no `prompt` with `default` preselected.
@@ -91,7 +101,7 @@ pub struct InquirePrompts;
 
 impl WizardPrompts for InquirePrompts {
     fn select(&mut self, question: Question, options: &[OptionItem]) -> Result<Option<usize>> {
-        select_inquire(question, options, None)
+        select_inquire(question, options, None, false)
     }
 
     fn select_with_default(
@@ -100,7 +110,17 @@ impl WizardPrompts for InquirePrompts {
         options: &[OptionItem],
         current: Option<&str>,
     ) -> Result<Option<usize>> {
-        select_inquire(question, options, current)
+        select_inquire(question, options, current, false)
+    }
+
+    fn select_options(
+        &mut self,
+        question: Question,
+        options: &[OptionItem],
+        current: Option<&str>,
+        prefer_recommended: bool,
+    ) -> Result<Option<usize>> {
+        select_inquire(question, options, current, prefer_recommended)
     }
 
     fn confirm(&mut self, prompt: &str) -> Result<Option<bool>> {
@@ -126,19 +146,37 @@ impl WizardPrompts for InquirePrompts {
     }
 }
 
+/// Chooses the initial cursor index for a select prompt.
+///
+/// When `prefer_recommended` is true, the recommended option wins over `current`; otherwise
+/// `current` wins over `recommended`.
+#[must_use]
+pub fn initial_cursor(
+    options: &[OptionItem],
+    current: Option<&str>,
+    prefer_recommended: bool,
+) -> usize {
+    let by_current = || current.and_then(|id| options.iter().position(|option| option.id == id));
+    let by_recommended = || options.iter().position(|option| option.recommended);
+    let picked = if prefer_recommended {
+        by_recommended().or_else(by_current)
+    } else {
+        by_current().or_else(by_recommended)
+    };
+    picked.unwrap_or_default()
+}
+
 fn select_inquire(
     question: Question,
     options: &[OptionItem],
     current: Option<&str>,
+    prefer_recommended: bool,
 ) -> Result<Option<usize>> {
     let display: Vec<String> = options
         .iter()
         .map(|option| display_option_with(option, current.is_some_and(|id| option.id == id)))
         .collect();
-    let start = current
-        .and_then(|id| options.iter().position(|option| option.id == id))
-        .or_else(|| options.iter().position(|option| option.recommended))
-        .unwrap_or_default();
+    let start = initial_cursor(options, current, prefer_recommended);
     match inquire::Select::new(question.label(), display)
         .with_starting_cursor(start)
         .with_help_message(SELECT_HELP)
@@ -172,37 +210,9 @@ fn wizard_error(failure: inquire::InquireError) -> Error {
     Error::Internal(format!("the setup question failed: {failure}"))
 }
 
-/// The cost of an option in words: its download, and the measured memory and time when known.
-fn cost_text(cost: &Cost) -> String {
-    let mut text = match cost.download_bytes {
-        Some(bytes) => size_text(bytes),
-        None => "no download".to_owned(),
-    };
-    if cost.machine.is_some() {
-        text.push_str(&format!("; {} · {}", cost.memory, cost.time));
-    }
-    text
-}
-
 /// Formats one option, adding `(current)` when it matches the existing collection's value.
 pub fn display_option_with(option: &OptionItem, is_current: bool) -> String {
-    let mut text = option.label.clone();
-    if option.recommended {
-        text.push_str(" (recommended)");
-    }
-    if is_current {
-        text.push_str(" (current)");
-    }
-    text.push_str(" — ");
-    text.push_str(&cost_text(&option.cost));
-    if let Some(warning) = &option.warning {
-        text.push_str(". ");
-        text.push_str(warning);
-    }
-    if let Some(env) = option.env_var {
-        text.push_str(&format!(" Uses ${env}."));
-    }
-    text
+    recipe::format::format_option(option, is_current)
 }
 
 /// Adds a `keep what is there` option when `current_id` is not already among `options`.
@@ -252,9 +262,10 @@ fn ask_select(
     question: Question,
     options: &[OptionItem],
     current_id: Option<&str>,
+    prefer_recommended: bool,
 ) -> Result<Option<String>> {
     let picked = match current_id {
-        Some(id) => prompts.select_with_default(question, options, Some(id))?,
+        Some(id) => prompts.select_options(question, options, Some(id), prefer_recommended)?,
         None => prompts.select(question, options)?,
     };
     let Some(index) = picked else {
@@ -295,7 +306,7 @@ fn ask_file_types(
             "keep"
         }
     });
-    let Some(id) = ask_select(prompts, Question::FileTypes, &options, current_id)? else {
+    let Some(id) = ask_select(prompts, Question::FileTypes, &options, current_id, false)? else {
         return Ok(None);
     };
     if id != "keep" {
@@ -322,7 +333,7 @@ fn ask_runtime(
             None => (Some(runtime_id(cur.answers.runtime)), true),
         },
     };
-    let Some(id) = ask_select(prompts, Question::Runtime, &options, current_id)? else {
+    let Some(id) = ask_select(prompts, Question::Runtime, &options, current_id, false)? else {
         return Ok(None);
     };
     if id == "keep" {
@@ -354,7 +365,7 @@ fn ask_model(
     if let Some(cur) = current.filter(|cur| cur.runtime_kept) {
         let mut options = Vec::new();
         with_current_option(&mut options, "keep", &cur.answers.model);
-        return ask_select(prompts, Question::Model, &options, Some("keep"))
+        return ask_select(prompts, Question::Model, &options, Some("keep"), false)
             .map(|picked| picked.map(|_| ()));
     }
     let same_runtime = current.is_some_and(|cur| {
@@ -370,7 +381,8 @@ fn ask_model(
         with_current_option(&mut options, &cur.answers.model, &cur.answers.model);
         cur.answers.model.as_str()
     });
-    let Some(id) = ask_select(prompts, Question::Model, &options, current_id)? else {
+    let prefer_rec = same_runtime && current.is_some_and(|cur| answers.goal != cur.answers.goal);
+    let Some(id) = ask_select(prompts, Question::Model, &options, current_id, prefer_rec)? else {
         return Ok(None);
     };
     answers.model = id;
@@ -382,11 +394,12 @@ fn ask_kept_select(
     question: Question,
     mut options: Vec<OptionItem>,
     current: Option<&str>,
+    prefer_recommended: bool,
 ) -> Result<Option<String>> {
     if let Some(cur) = current {
         with_current_option(&mut options, cur, cur);
     }
-    ask_select(prompts, question, &options, current)
+    ask_select(prompts, question, &options, current, prefer_recommended)
 }
 
 /// Asks one question and records its answer. Returns `None` on cancel.
@@ -407,7 +420,8 @@ fn ask_question(
                     "same"
                 }
             });
-            let Some(id) = ask_select(prompts, question, &recipe::language_options(), cur)? else {
+            let Some(id) = ask_select(prompts, question, &recipe::language_options(), cur, false)?
+            else {
                 return Ok(None);
             };
             answers.language = if id == "different" {
@@ -425,7 +439,8 @@ fn ask_question(
                     "speed"
                 }
             });
-            let Some(id) = ask_select(prompts, question, &recipe::goal_options(), cur)? else {
+            let Some(id) = ask_select(prompts, question, &recipe::goal_options(), cur, false)?
+            else {
                 return Ok(None);
             };
             answers.goal = if id == "quality" {
@@ -444,6 +459,7 @@ fn ask_question(
                 question,
                 recipe::mode_options(answers.language),
                 cur,
+                false,
             )?
             else {
                 return Ok(None);
@@ -453,8 +469,16 @@ fn ask_question(
         }
         Question::Rerank => {
             let cur = current.as_deref().map(|c| c.answers.rerank.as_str());
-            let Some(id) =
-                ask_kept_select(prompts, question, recipe::rerank_options(answers.goal), cur)?
+            let prefer_rec = current
+                .as_deref()
+                .is_some_and(|c| answers.goal != c.answers.goal);
+            let Some(id) = ask_kept_select(
+                prompts,
+                question,
+                recipe::rerank_options(answers.goal),
+                cur,
+                prefer_rec,
+            )?
             else {
                 return Ok(None);
             };
@@ -611,238 +635,12 @@ pub fn run_wizard(
 }
 
 #[cfg(test)]
+#[path = "init_wizard_tests.rs"]
+mod init_wizard_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
-    use std::cell::{Cell, RefCell};
-    use std::collections::VecDeque;
-    use std::fs;
-
-    use basamento_core::embed::remote::OllamaModel;
-    use basamento_core::recipe::{
-        file_type_options, goal_options, language_options, mode_options, model_options,
-        rerank_options, runtime_options,
-    };
-    use tempfile::TempDir;
-
-    struct FakeTags;
-
-    impl OllamaTags for FakeTags {
-        fn list(&self, _url: &str) -> Result<Vec<OllamaModel>> {
-            Ok(vec![OllamaModel {
-                name: "nomic-embed-text".to_owned(),
-                size: 274_000_000,
-            }])
-        }
-    }
-
-    /// Answers from a script: `None` cancels that prompt.
-    struct ScriptedPrompts {
-        selects: VecDeque<Option<usize>>,
-        confirms: VecDeque<Option<bool>>,
-        texts: VecDeque<Option<String>>,
-        asked: Vec<String>,
-    }
-
-    impl WizardPrompts for ScriptedPrompts {
-        fn select(&mut self, question: Question, options: &[OptionItem]) -> Result<Option<usize>> {
-            self.asked.push(question.label().to_owned());
-            let picked = self.selects.pop_front().expect("scripted select");
-            if let Some(index) = picked {
-                assert!(index < options.len(), "scripted pick out of range");
-            }
-            Ok(picked)
-        }
-
-        fn confirm(&mut self, _prompt: &str) -> Result<Option<bool>> {
-            Ok(self.confirms.pop_front().expect("scripted confirm"))
-        }
-
-        fn text(&mut self, _prompt: &str) -> Result<Option<String>> {
-            Ok(self.texts.pop_front().expect("scripted text"))
-        }
-    }
-
-    /// Records the wizard's effects and writes a real `basamento.toml`, without models.
-    struct FakeEffects {
-        emitted: RefCell<Vec<String>>,
-        syncs: Cell<usize>,
-        questions: RefCell<Vec<String>>,
-    }
-
-    impl WizardEffects for FakeEffects {
-        fn emit(&self, text: &str) -> Result<()> {
-            self.emitted.borrow_mut().push(text.to_owned());
-            Ok(())
-        }
-
-        fn write_new(
-            &self,
-            root: &Path,
-            name: Option<&str>,
-            answers: &Answers,
-        ) -> Result<WizardWritten> {
-            fs::create_dir_all(root).map_err(|source| Error::Io {
-                path: root.to_path_buf(),
-                source,
-            })?;
-            let config = recipe::write_answers(root, answers)?;
-            let index = root.join(".basamento");
-            fs::create_dir_all(&index).map_err(|source| Error::Io {
-                path: index.clone(),
-                source,
-            })?;
-            fs::write(index.join(".gitignore"), "*\n").map_err(|source| Error::Io {
-                path: index.join(".gitignore"),
-                source,
-            })?;
-            Ok(WizardWritten {
-                root: root.to_path_buf(),
-                name: name.unwrap_or("test").to_owned(),
-                newly: true,
-                models: format!("model {}", config.embed.model),
-                answers: answers.clone(),
-            })
-        }
-
-        fn sync_now(&self, _written: &WizardWritten) -> Result<()> {
-            self.syncs.set(self.syncs.get() + 1);
-            Ok(())
-        }
-
-        fn ask_once(&self, _written: &WizardWritten, question: &str) -> Result<()> {
-            self.questions.borrow_mut().push(question.to_owned());
-            Ok(())
-        }
-    }
-
-    fn fake_effects() -> FakeEffects {
-        FakeEffects {
-            emitted: RefCell::new(Vec::new()),
-            syncs: Cell::new(0),
-            questions: RefCell::new(Vec::new()),
-        }
-    }
-
-    /// The recommended index of each question in order, for the on-device recipe.
-    fn recommended_picks() -> Vec<usize> {
-        let tags = FakeTags;
-        [
-            file_type_options(),
-            language_options(),
-            goal_options(),
-            runtime_options(),
-            model_options(Runtime::Onnx, Goal::Speed, None, &tags).expect("models"),
-            mode_options(Language::Same),
-            rerank_options(Goal::Speed),
-        ]
-        .iter()
-        .map(|options| {
-            options
-                .iter()
-                .position(|option| option.recommended)
-                .expect("recommended")
-        })
-        .collect()
-    }
-
-    fn scripted(
-        selects: Vec<Option<usize>>,
-        confirms: Vec<Option<bool>>,
-        texts: Vec<Option<String>>,
-    ) -> ScriptedPrompts {
-        ScriptedPrompts {
-            selects: selects.into(),
-            confirms: confirms.into(),
-            texts: texts.into(),
-            asked: Vec::new(),
-        }
-    }
-
-    fn run_test_wizard(
-        dir: &TempDir,
-        prompts: &mut ScriptedPrompts,
-        effects: &FakeEffects,
-    ) -> Result<WizardOutcome> {
-        run_wizard(dir.path(), None, prompts, &FakeTags, dir.path(), effects)
-    }
-
-    #[test]
-    fn each_question_recommended_default() {
-        let dir = TempDir::new().expect("temp dir");
-        let picks: Vec<Option<usize>> = recommended_picks().into_iter().map(Some).collect();
-        let mut prompts = scripted(picks, vec![Some(true), Some(false), Some(false)], vec![]);
-        let effects = fake_effects();
-        let outcome = run_test_wizard(&dir, &mut prompts, &effects).expect("wizard");
-        let WizardOutcome::Written(written) = outcome else {
-            panic!("wizard wrote nothing");
-        };
-        assert_eq!(written.answers, Answers::recommended());
-        assert_eq!(
-            prompts.asked,
-            QUESTIONS
-                .iter()
-                .map(|question| question.label().to_owned())
-                .collect::<Vec<_>>()
-        );
-    }
-
-    #[test]
-    fn summary_privacy_lines() {
-        let home = TempDir::new().expect("home");
-        let local = recipe::describe_answers(&Answers::recommended(), home.path());
-        assert!(local.contains("Reads"), "{local}");
-        assert!(local.contains("Embedding model"), "{local}");
-        assert!(local.contains("Downloads"), "{local}");
-        assert!(local.contains("Search"), "{local}");
-        assert!(local.contains("stays on this machine"), "{local}");
-
-        let cloud = Answers {
-            runtime: Runtime::OpenAi,
-            model: "text-embedding-3-small".to_owned(),
-            api_key_env: Some("OPENAI_API_KEY".to_owned()),
-            ..Answers::recommended()
-        };
-        let summary = recipe::describe_answers(&cloud, home.path());
-        assert!(summary.contains("leaves this machine"), "{summary}");
-        assert!(summary.contains("OpenAI"), "{summary}");
-
-        let remote = Answers {
-            runtime: Runtime::Ollama,
-            model: "nomic-embed-text".to_owned(),
-            base_url: Some("http://example.com:11434".to_owned()),
-            ..Answers::recommended()
-        };
-        let summary = recipe::describe_answers(&remote, home.path());
-        assert!(summary.contains("leaves this machine"), "{summary}");
-        assert!(summary.contains("http://example.com:11434"), "{summary}");
-    }
-
-    #[test]
-    fn wizard_points_to_eval_matrix_and_suggests_meaning_across_languages() {
-        let dir = TempDir::new().expect("temp dir");
-        let picks: Vec<Option<usize>> = recommended_picks().into_iter().map(Some).collect();
-        let mut prompts = scripted(picks, vec![Some(true), Some(false), Some(false)], vec![]);
-        let effects = fake_effects();
-        run_test_wizard(&dir, &mut prompts, &effects).expect("wizard");
-        let emitted = effects.emitted.borrow().join("\n");
-        assert_eq!(emitted.matches(recipe::EVAL_HINT).count(), 4, "{emitted}");
-        assert!(!emitted.contains(recipe::TRY_MEANING_HINT), "{emitted}");
-
-        let dir = TempDir::new().expect("temp dir");
-        let mut different_picks = recommended_picks();
-        different_picks[1] = 1;
-        let picks: Vec<Option<usize>> = different_picks.into_iter().map(Some).collect();
-        let mut prompts = scripted(picks, vec![Some(true), Some(false), Some(false)], vec![]);
-        let effects = fake_effects();
-        let outcome = run_test_wizard(&dir, &mut prompts, &effects).expect("wizard");
-        let WizardOutcome::Written(written) = outcome else {
-            panic!("wizard wrote nothing");
-        };
-        assert_eq!(written.answers.language, Language::Different);
-        let emitted = effects.emitted.borrow().join("\n");
-        assert_eq!(emitted.matches(recipe::EVAL_HINT).count(), 4, "{emitted}");
-        assert!(emitted.contains(recipe::TRY_MEANING_HINT), "{emitted}");
-    }
 
     #[test]
     fn options_show_recommended_mark_cost_warning_and_key() {
@@ -876,75 +674,8 @@ mod tests {
         };
         let shown = display_option_with(&plain, false);
         assert!(!shown.contains("(recommended)"), "{shown}");
-        assert!(shown.contains("no download"), "{shown}");
-    }
-
-    #[test]
-    fn decline_prints_commands() {
-        let dir = TempDir::new().expect("temp dir");
-        let picks: Vec<Option<usize>> = recommended_picks().into_iter().map(Some).collect();
-        let mut prompts = scripted(picks, vec![Some(true), Some(false), Some(false)], vec![]);
-        let effects = fake_effects();
-        let outcome = run_test_wizard(&dir, &mut prompts, &effects).expect("wizard");
-        assert!(matches!(outcome, WizardOutcome::Written(_)));
-        assert_eq!(effects.syncs.get(), 0);
-        assert!(effects.questions.borrow().is_empty());
-        let emitted = effects.emitted.borrow().join("\n");
-        assert!(emitted.contains("basamento sync"), "{emitted}");
-        assert!(emitted.contains("basamento query"), "{emitted}");
-    }
-
-    #[test]
-    fn wizard_cancel_writes_nothing() {
-        // Cancel on the first question.
-        let dir = TempDir::new().expect("temp dir");
-        let mut prompts = scripted(vec![None], vec![], vec![]);
-        let effects = fake_effects();
-        let outcome = run_test_wizard(&dir, &mut prompts, &effects).expect("wizard");
-        assert_eq!(outcome, WizardOutcome::Cancelled);
-        assert_cancelled(&dir, &effects);
-
-        // Answer everything, then decline the write.
-        let dir = TempDir::new().expect("temp dir");
-        let picks: Vec<Option<usize>> = recommended_picks().into_iter().map(Some).collect();
-        let mut prompts = scripted(picks, vec![Some(false)], vec![]);
-        let effects = fake_effects();
-        let outcome = run_test_wizard(&dir, &mut prompts, &effects).expect("wizard");
-        assert_eq!(outcome, WizardOutcome::Cancelled);
-        assert_cancelled(&dir, &effects);
-    }
-
-    fn assert_cancelled(dir: &TempDir, effects: &FakeEffects) {
-        assert!(!dir.path().join("basamento.toml").exists());
-        assert!(!dir.path().join(".basamento").exists());
-        let emitted = effects.emitted.borrow().join("\n");
-        assert!(emitted.contains("folder untouched"), "{emitted}");
-    }
-
-    #[test]
-    fn wizard_full_flow_writes_toml() {
-        let dir = TempDir::new().expect("temp dir");
-        let picks: Vec<Option<usize>> = recommended_picks().into_iter().map(Some).collect();
-        let mut prompts = scripted(
-            picks,
-            vec![Some(true), Some(true), Some(true)],
-            vec![Some("how often to check?".to_owned())],
-        );
-        let effects = fake_effects();
-        let outcome = run_test_wizard(&dir, &mut prompts, &effects).expect("wizard");
-        let WizardOutcome::Written(written) = outcome else {
-            panic!("wizard wrote nothing");
-        };
-        let config = fs::read_to_string(dir.path().join("basamento.toml")).expect("toml");
-        assert!(config.contains("hybrid"), "{config}");
-        assert!(config.contains(&written.answers.model), "{config}");
-        assert!(dir.path().join(".basamento").is_dir());
-        assert_eq!(effects.syncs.get(), 1);
-        assert_eq!(
-            effects.questions.borrow().as_slice(),
-            ["how often to check?"]
-        );
-        let emitted = effects.emitted.borrow().join("\n");
-        assert!(emitted.contains("Created basamento.toml"), "{emitted}");
+        assert!(!shown.contains("no download"), "{shown}");
+        assert!(!shown.contains(" — "), "{shown}");
+        assert_eq!(shown, "Local");
     }
 }

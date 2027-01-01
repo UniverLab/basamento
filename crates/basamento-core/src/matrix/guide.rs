@@ -61,12 +61,10 @@ pub fn axis_key(axis: Axis) -> &'static str {
 pub fn axis_label(axis: Axis) -> String {
     match axis {
         Axis::ChunkStrategy => {
-            "How files are cut (chunk.strategy) — cuts and embeds passages again; no download (except semantic uses the model to cut)"
+            "How files are cut (chunk.strategy) — cuts and embeds passages again (semantic uses the model to cut)"
                 .to_owned()
         }
-        Axis::RetrieveMode => {
-            "Search mode (retrieve.mode) — no download, no re-embedding".to_owned()
-        }
+        Axis::RetrieveMode => "Search mode (retrieve.mode) — no re-embedding".to_owned(),
         Axis::RetrieveRerank => format!(
             "Second pass (retrieve.rerank) — no re-embedding; downloads {} on first use; {}",
             size_text(rerank_download_bytes()),
@@ -89,7 +87,7 @@ pub fn choices(axis: Axis) -> Vec<Choice> {
                 let cost = if name == "semantic" {
                     "cuts and embeds again; embeds sentences to find cuts"
                 } else {
-                    "cuts and embeds again; no download"
+                    "cuts and embeds again"
                 };
                 Choice {
                     value: name.to_owned(),
@@ -101,9 +99,9 @@ pub fn choices(axis: Axis) -> Vec<Choice> {
             .iter()
             .map(|&name| {
                 let cost = if name == "words" {
-                    "no download, no re-embedding, skips the embedding model"
+                    "no re-embedding, skips the embedding model"
                 } else {
-                    "no download, no re-embedding"
+                    "no re-embedding"
                 };
                 let extra = if name == "meaning" {
                     format!(". {TRY_MEANING_HINT}")
@@ -119,7 +117,7 @@ pub fn choices(axis: Axis) -> Vec<Choice> {
         Axis::RetrieveRerank => vec![
             Choice {
                 value: rerank::NONE.to_owned(),
-                label: format!("{} — no download, no extra time", rerank::NONE),
+                label: format!("{} — no extra time", rerank::NONE),
             },
             Choice {
                 value: rerank::MODEL_NAME.to_owned(),
@@ -213,6 +211,10 @@ fn rerank_download_bytes() -> u64 {
     rerank::MODEL.bytes + rerank::TOKENIZER.bytes
 }
 
+fn all_tied(outcome: &Outcome) -> bool {
+    outcome.rows.len() > 1 && outcome.rows.iter().all(|row| row.tied)
+}
+
 fn winner_line(outcome: &Outcome, winner: &Row) -> String {
     let name = if winner.label.is_empty() {
         "the current recipe"
@@ -222,6 +224,17 @@ fn winner_line(outcome: &Outcome, winner: &Row) -> String {
     let timing = winner
         .p50_ms
         .map_or_else(String::new, |ms| format!(", median {ms:.1} ms"));
+    if all_tied(outcome) {
+        return format!(
+            "All {} combinations are tied (none is better): {name} is the fastest choice under the existing rule (nDCG@{} {:.3}, R@{} {:.3}, MRR {:.3}{timing}).",
+            outcome.rows.len(),
+            outcome.k,
+            winner.ndcg,
+            outcome.k,
+            winner.recall,
+            winner.mrr
+        );
+    }
     format!(
         "Winner: {name} (nDCG@{} {:.3}, R@{} {:.3}, MRR {:.3}{timing}).",
         outcome.k, winner.ndcg, outcome.k, winner.recall, winner.mrr
@@ -233,13 +246,15 @@ fn tied_explanation(outcome: &Outcome) -> String {
     let ratio = format!("{MAX_SLOWDOWN:.0}");
     let standing = if outcome.rows.is_empty() {
         "No combinations were measured.".to_owned()
+    } else if all_tied(outcome) {
+        format!("All {} combinations are tied.", outcome.rows.len())
     } else if tied_count <= 1 {
         "No other combination tied with the top row.".to_owned()
     } else {
         format!("{tied_count} combinations tied with the top row.")
     };
     format!(
-        "What `tied` means here: each row is compared with the top row using a 95% paired bootstrap over the questions; `tied` means the confidence interval contains zero, so the difference cannot be told apart reliably. Among tied measured rows (not copies), the winner is the first one whose median query time is at most {ratio}x the fastest tied median. {standing}"
+        "What `tied` means here: these questions cannot tell the recipes apart, so a tied row is not better than the top row. Among tied measured rows (not copies), the winner is the first one whose median query time is at most {ratio}x the fastest tied median. {standing}"
     )
 }
 
@@ -303,25 +318,26 @@ mod tests {
     fn axis_labels_and_choices_cover_costs_and_sources() {
         assert_eq!(ALL.len(), 4);
         assert!(axis_label(Axis::ChunkStrategy).contains("embeds"));
+        assert!(!axis_label(Axis::ChunkStrategy).contains("no download"));
         assert!(axis_label(Axis::RetrieveMode).contains("no re-embedding"));
+        assert!(!axis_label(Axis::RetrieveMode).contains("no download"));
         assert!(axis_label(Axis::RetrieveRerank).contains(crate::recipe::RERANK_TIME));
         assert!(axis_label(Axis::EmbedModel).contains("downloads"));
 
-        let strategies: Vec<String> = choices(Axis::ChunkStrategy)
-            .into_iter()
-            .map(|c| c.value)
-            .collect();
-        assert_eq!(strategies, config::STRATEGIES);
+        let strategies: Vec<Choice> = choices(Axis::ChunkStrategy);
+        assert!(strategies.iter().all(|c| !c.label.contains("no download")));
+        let strategy_values: Vec<String> = strategies.into_iter().map(|c| c.value).collect();
+        assert_eq!(strategy_values, config::STRATEGIES);
 
-        let modes: Vec<String> = choices(Axis::RetrieveMode)
-            .into_iter()
-            .map(|c| c.value)
-            .collect();
-        assert_eq!(modes, config::MODES);
+        let modes: Vec<Choice> = choices(Axis::RetrieveMode);
+        assert!(modes.iter().all(|c| !c.label.contains("no download")));
+        let mode_values: Vec<String> = modes.into_iter().map(|c| c.value).collect();
+        assert_eq!(mode_values, config::MODES);
 
         let reranks = choices(Axis::RetrieveRerank);
         assert_eq!(reranks.len(), 2);
         assert_eq!(reranks[0].value, rerank::NONE);
+        assert!(!reranks[0].label.contains("no download"));
         assert_eq!(reranks[1].value, rerank::MODEL_NAME);
         assert!(reranks[1].label.contains(crate::recipe::RERANK_TIME));
         assert!(reranks[1]
@@ -440,7 +456,7 @@ mod tests {
     #[test]
     fn summarize_names_winner_tied_rule_and_changes_vs_current() {
         let current = Config::default();
-        let outcome = Outcome {
+        let all = Outcome {
             k: 5,
             questions: 30,
             weak: false,
@@ -461,17 +477,70 @@ mod tests {
             ],
             winner: Some(0),
         };
-        let text = summarize(&outcome, &current);
-        assert!(text.contains("Winner: chunk.strategy=fixed"), "{text}");
-        assert!(text.contains("95% paired bootstrap"), "{text}");
+        let text = summarize(&all, &current);
+        assert!(!text.contains("Winner:"), "{text}");
+        assert!(text.contains("All 2 combinations are tied"), "{text}");
+        assert!(text.contains("none is better"), "{text}");
+        assert!(text.contains("fastest choice"), "{text}");
+        assert!(
+            text.contains("these questions cannot tell the recipes apart"),
+            "{text}"
+        );
+        assert!(!text.contains("bootstrap"), "{text}");
+        assert!(!text.contains("confidence interval"), "{text}");
         assert!(text.contains("2x"), "{text}");
-        assert!(text.contains("2 combinations tied"), "{text}");
         assert!(text.contains("chunk.strategy: markdown -> fixed"), "{text}");
         assert!(
             !text.contains("retrieve.mode:"),
             "unchanged setting omitted: {text}"
         );
         assert!(!text.contains("Weak comparison"), "{text}");
+
+        let partial = Outcome {
+            k: 5,
+            questions: 30,
+            weak: false,
+            invalid: Vec::new(),
+            rows: vec![
+                row(
+                    "chunk.strategy=fixed retrieve.mode=hybrid",
+                    vec![("chunk.strategy", "fixed"), ("retrieve.mode", "hybrid")],
+                    true,
+                    Some(12.3),
+                ),
+                row(
+                    "chunk.strategy=markdown retrieve.mode=hybrid",
+                    vec![("chunk.strategy", "markdown"), ("retrieve.mode", "hybrid")],
+                    true,
+                    Some(10.0),
+                ),
+                row(
+                    "chunk.strategy=recursive retrieve.mode=hybrid",
+                    vec![("chunk.strategy", "recursive"), ("retrieve.mode", "hybrid")],
+                    false,
+                    Some(9.0),
+                ),
+            ],
+            winner: Some(0),
+        };
+        let partial_text = summarize(&partial, &current);
+        assert!(
+            partial_text.contains("Winner: chunk.strategy=fixed"),
+            "{partial_text}"
+        );
+        assert!(
+            partial_text.contains("2 combinations tied with the top row."),
+            "{partial_text}"
+        );
+        assert!(
+            !partial_text.contains("All 3 combinations are tied"),
+            "{partial_text}"
+        );
+        assert!(!partial_text.contains("bootstrap"), "{partial_text}");
+        assert!(
+            !partial_text.contains("confidence interval"),
+            "{partial_text}"
+        );
     }
 
     #[test]
@@ -488,7 +557,12 @@ mod tests {
         let text = summarize(&none, &current);
         assert!(text.contains("Weak comparison: 12 questions"), "{text}");
         assert!(text.contains("No winning combination"), "{text}");
-        assert!(text.contains("95% paired bootstrap"), "{text}");
+        assert!(
+            text.contains("these questions cannot tell the recipes apart"),
+            "{text}"
+        );
+        assert!(!text.contains("bootstrap"), "{text}");
+        assert!(!text.contains("confidence interval"), "{text}");
 
         let same = Outcome {
             k: 5,
@@ -504,6 +578,10 @@ mod tests {
             winner: Some(0),
         };
         let same_text = summarize(&same, &current);
+        assert!(
+            same_text.contains("Winner: chunk.strategy=markdown"),
+            "{same_text}"
+        );
         assert!(same_text.contains("nothing changes"), "{same_text}");
     }
 

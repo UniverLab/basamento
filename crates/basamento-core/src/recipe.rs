@@ -5,6 +5,7 @@
 //! This module knows nothing about terminals or prompts and never prints.
 
 pub mod current;
+pub mod format;
 
 use std::fs;
 use std::path::Path;
@@ -339,6 +340,15 @@ pub fn language_options() -> Vec<OptionItem> {
     ]
 }
 
+fn rerank_cost() -> Cost {
+    Cost {
+        download_bytes: Some(rerank::MODEL.bytes + rerank::TOKENIZER.bytes),
+        memory: NOT_MEASURED,
+        time: RERANK_TIME,
+        machine: Some(MEASURED_MACHINE),
+    }
+}
+
 /// Options for [`Question::Goal`].
 #[must_use]
 pub fn goal_options() -> Vec<OptionItem> {
@@ -355,7 +365,7 @@ pub fn goal_options() -> Vec<OptionItem> {
             id: "quality".to_owned(),
             label: "Quality: turn on the second pass for better result ordering".to_owned(),
             recommended: false,
-            cost: Cost::unmeasured(None),
+            cost: rerank_cost(),
             warning: None,
             env_var: None,
         },
@@ -549,7 +559,6 @@ pub fn mode_options(language: Language) -> Vec<OptionItem> {
 /// Options for [`Question::Rerank`], tuned for the speed/quality goal.
 #[must_use]
 pub fn rerank_options(goal: Goal) -> Vec<OptionItem> {
-    let rerank_bytes = rerank::MODEL.bytes + rerank::TOKENIZER.bytes;
     vec![
         OptionItem {
             id: rerank::NONE.to_owned(),
@@ -562,18 +571,11 @@ pub fn rerank_options(goal: Goal) -> Vec<OptionItem> {
         OptionItem {
             id: rerank::MODEL_NAME.to_owned(),
             label: format!(
-                "On ({}, {}) — {}",
-                rerank::MODEL_NAME,
-                size_text(rerank_bytes),
-                second_pass_sentence()
+                "On ({}) — reorders the best search results",
+                rerank::MODEL_NAME
             ),
             recommended: goal == Goal::Quality,
-            cost: Cost {
-                download_bytes: Some(rerank_bytes),
-                memory: NOT_MEASURED,
-                time: RERANK_TIME,
-                machine: Some(MEASURED_MACHINE),
-            },
+            cost: rerank_cost(),
             warning: None,
             env_var: None,
         },

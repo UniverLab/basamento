@@ -26,6 +26,7 @@ impl OllamaTags for FakeTags {
 struct SelectRecord {
     question: Question,
     current: Option<String>,
+    prefer_recommended: bool,
     options: Vec<OptionItem>,
 }
 
@@ -58,9 +59,20 @@ impl WizardPrompts for ScriptedPrompts {
         options: &[OptionItem],
         current: Option<&str>,
     ) -> Result<Option<usize>> {
+        self.select_options(question, options, current, false)
+    }
+
+    fn select_options(
+        &mut self,
+        question: Question,
+        options: &[OptionItem],
+        current: Option<&str>,
+        prefer_recommended: bool,
+    ) -> Result<Option<usize>> {
         self.seen_selects.push(SelectRecord {
             question,
             current: current.map(str::to_owned),
+            prefer_recommended,
             options: options.to_vec(),
         });
         let picked = self.selects.pop_front().expect("scripted select");
@@ -620,4 +632,123 @@ fn write_changed_answers_keeps_untouched_embed_keys_and_ragignore() {
     assert!(saved.contains("dimensions = 512"), "{saved}");
     assert!(saved.contains("mode = \"words\""), "{saved}");
     assert!(!dir.path().join(IGNORE_FILE).exists());
+}
+
+fn assert_cursor(
+    record: &SelectRecord,
+    expected_prefer_rec: bool,
+    expected_current: &str,
+    expected_cursor_id: &str,
+) {
+    assert_eq!(record.prefer_recommended, expected_prefer_rec);
+    assert_eq!(record.current.as_deref(), Some(expected_current));
+    let cursor = init_wizard::initial_cursor(
+        &record.options,
+        record.current.as_deref(),
+        record.prefer_recommended,
+    );
+    assert_eq!(record.options[cursor].id, expected_cursor_id);
+    let cur = record
+        .options
+        .iter()
+        .find(|o| o.id == expected_current)
+        .expect("current option");
+    assert!(init_wizard::display_option_with(cur, true).contains("(current)"));
+}
+
+#[test]
+fn goal_change_preselects_recommended_model_and_rerank_keeping_current_badge() {
+    let dir = TempDir::new().expect("temp dir");
+    let home = TempDir::new().expect("home");
+    let base_id = "intfloat/multilingual-e5-base";
+    let rerank_id = basamento_core::rerank::MODEL_NAME;
+
+    // Speed -> Quality: current has non-default model and rerank off.
+    let toml_speed = format!(
+        "[embed]\nmodel = \"{base_id}\"\n[retrieve]\nmode = \"hybrid\"\nrerank = \"none\"\n"
+    );
+    fs::write(dir.path().join(CONFIG_FILE), toml_speed).expect("config speed");
+    let cfg_speed = config::load(dir.path()).expect("load speed");
+    let mut prompts = ScriptedPrompts::new(
+        vec![
+            Some(0),
+            Some(0),
+            Some(1),
+            Some(0),
+            Some(0),
+            Some(2),
+            Some(1),
+        ],
+        vec![Some(false)],
+    );
+    let effects = FakeEffects::new();
+    let _ = run_recipe(
+        dir.path(),
+        &cfg_speed,
+        &mut prompts,
+        &FakeTags,
+        home.path(),
+        &effects,
+    )
+    .expect("run_recipe speed->quality");
+    assert_cursor(&prompts.seen_selects[4], true, base_id, MODEL_ID);
+    assert_cursor(&prompts.seen_selects[6], true, "none", rerank_id);
+
+    // Quality -> Speed: current has non-default model and rerank on.
+    let toml_quality = format!(
+        "[embed]\nmodel = \"{base_id}\"\n[retrieve]\nmode = \"hybrid\"\nrerank = \"{rerank_id}\"\n"
+    );
+    fs::write(dir.path().join(CONFIG_FILE), toml_quality).expect("config quality");
+    let cfg_quality = config::load(dir.path()).expect("load quality");
+    let mut prompts = ScriptedPrompts::new(
+        vec![
+            Some(0),
+            Some(0),
+            Some(0),
+            Some(0),
+            Some(0),
+            Some(2),
+            Some(0),
+        ],
+        vec![Some(false)],
+    );
+    let effects = FakeEffects::new();
+    let _ = run_recipe(
+        dir.path(),
+        &cfg_quality,
+        &mut prompts,
+        &FakeTags,
+        home.path(),
+        &effects,
+    )
+    .expect("run_recipe quality->speed");
+    assert_cursor(&prompts.seen_selects[4], true, base_id, MODEL_ID);
+    assert_cursor(&prompts.seen_selects[6], true, rerank_id, "none");
+
+    // Same goal (Quality -> Quality): keeps current choices preselected.
+    let mut prompts = ScriptedPrompts::new(
+        vec![
+            Some(0),
+            Some(0),
+            Some(1),
+            Some(0),
+            Some(1),
+            Some(2),
+            Some(1),
+        ],
+        vec![],
+    );
+    let effects = FakeEffects::new();
+    let outcome = run_recipe(
+        dir.path(),
+        &cfg_quality,
+        &mut prompts,
+        &FakeTags,
+        home.path(),
+        &effects,
+    )
+    .expect("run_recipe quality->quality");
+    assert_eq!(outcome, RecipeOutcome::Unchanged);
+    assert_cursor(&prompts.seen_selects[4], false, base_id, base_id);
+    assert_cursor(&prompts.seen_selects[6], false, rerank_id, rerank_id);
 }

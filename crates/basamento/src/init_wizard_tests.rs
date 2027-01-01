@@ -1,0 +1,376 @@
+use super::*;
+use std::cell::{Cell, RefCell};
+use std::collections::VecDeque;
+use std::fs;
+
+use basamento_core::embed::remote::OllamaModel;
+use basamento_core::recipe::{
+    file_type_options, goal_options, language_options, mode_options, model_options, rerank_options,
+    runtime_options,
+};
+use tempfile::TempDir;
+
+struct FakeTags;
+
+impl OllamaTags for FakeTags {
+    fn list(&self, _url: &str) -> Result<Vec<OllamaModel>> {
+        Ok(vec![OllamaModel {
+            name: "nomic-embed-text".to_owned(),
+            size: 274_000_000,
+        }])
+    }
+}
+
+/// Answers from a script: `None` cancels that prompt.
+struct ScriptedPrompts {
+    selects: VecDeque<Option<usize>>,
+    confirms: VecDeque<Option<bool>>,
+    texts: VecDeque<Option<String>>,
+    asked: Vec<String>,
+}
+
+impl WizardPrompts for ScriptedPrompts {
+    fn select(&mut self, question: Question, options: &[OptionItem]) -> Result<Option<usize>> {
+        self.asked.push(question.label().to_owned());
+        let picked = self.selects.pop_front().expect("scripted select");
+        if let Some(index) = picked {
+            assert!(index < options.len(), "scripted pick out of range");
+        }
+        Ok(picked)
+    }
+
+    fn confirm(&mut self, _prompt: &str) -> Result<Option<bool>> {
+        Ok(self.confirms.pop_front().expect("scripted confirm"))
+    }
+
+    fn text(&mut self, _prompt: &str) -> Result<Option<String>> {
+        Ok(self.texts.pop_front().expect("scripted text"))
+    }
+}
+
+/// Records the wizard's effects and writes a real `basamento.toml`, without models.
+struct FakeEffects {
+    emitted: RefCell<Vec<String>>,
+    syncs: Cell<usize>,
+    questions: RefCell<Vec<String>>,
+}
+
+impl WizardEffects for FakeEffects {
+    fn emit(&self, text: &str) -> Result<()> {
+        self.emitted.borrow_mut().push(text.to_owned());
+        Ok(())
+    }
+
+    fn write_new(
+        &self,
+        root: &Path,
+        name: Option<&str>,
+        answers: &Answers,
+    ) -> Result<WizardWritten> {
+        fs::create_dir_all(root).map_err(|source| Error::Io {
+            path: root.to_path_buf(),
+            source,
+        })?;
+        let config = recipe::write_answers(root, answers)?;
+        let index = root.join(".basamento");
+        fs::create_dir_all(&index).map_err(|source| Error::Io {
+            path: index.clone(),
+            source,
+        })?;
+        fs::write(index.join(".gitignore"), "*\n").map_err(|source| Error::Io {
+            path: index.join(".gitignore"),
+            source,
+        })?;
+        Ok(WizardWritten {
+            root: root.to_path_buf(),
+            name: name.unwrap_or("test").to_owned(),
+            newly: true,
+            models: format!("model {}", config.embed.model),
+            answers: answers.clone(),
+        })
+    }
+
+    fn sync_now(&self, _written: &WizardWritten) -> Result<()> {
+        self.syncs.set(self.syncs.get() + 1);
+        Ok(())
+    }
+
+    fn ask_once(&self, _written: &WizardWritten, question: &str) -> Result<()> {
+        self.questions.borrow_mut().push(question.to_owned());
+        Ok(())
+    }
+}
+
+fn fake_effects() -> FakeEffects {
+    FakeEffects {
+        emitted: RefCell::new(Vec::new()),
+        syncs: Cell::new(0),
+        questions: RefCell::new(Vec::new()),
+    }
+}
+
+/// The recommended index of each question in order, for the on-device recipe.
+fn recommended_picks() -> Vec<usize> {
+    let tags = FakeTags;
+    [
+        file_type_options(),
+        language_options(),
+        goal_options(),
+        runtime_options(),
+        model_options(Runtime::Onnx, Goal::Speed, None, &tags).expect("models"),
+        mode_options(Language::Same),
+        rerank_options(Goal::Speed),
+    ]
+    .iter()
+    .map(|options| {
+        options
+            .iter()
+            .position(|option| option.recommended)
+            .expect("recommended")
+    })
+    .collect()
+}
+
+fn scripted(
+    selects: Vec<Option<usize>>,
+    confirms: Vec<Option<bool>>,
+    texts: Vec<Option<String>>,
+) -> ScriptedPrompts {
+    ScriptedPrompts {
+        selects: selects.into(),
+        confirms: confirms.into(),
+        texts: texts.into(),
+        asked: Vec::new(),
+    }
+}
+
+fn run_test_wizard(
+    dir: &TempDir,
+    prompts: &mut ScriptedPrompts,
+    effects: &FakeEffects,
+) -> Result<WizardOutcome> {
+    run_wizard(dir.path(), None, prompts, &FakeTags, dir.path(), effects)
+}
+
+#[test]
+fn each_question_recommended_default() {
+    let dir = TempDir::new().expect("temp dir");
+    let picks: Vec<Option<usize>> = recommended_picks().into_iter().map(Some).collect();
+    let mut prompts = scripted(picks, vec![Some(true), Some(false), Some(false)], vec![]);
+    let effects = fake_effects();
+    let outcome = run_test_wizard(&dir, &mut prompts, &effects).expect("wizard");
+    let WizardOutcome::Written(written) = outcome else {
+        panic!("wizard wrote nothing");
+    };
+    assert_eq!(written.answers, Answers::recommended());
+    assert_eq!(
+        prompts.asked,
+        QUESTIONS
+            .iter()
+            .map(|question| question.label().to_owned())
+            .collect::<Vec<_>>()
+    );
+}
+
+#[test]
+fn summary_privacy_lines() {
+    let home = TempDir::new().expect("home");
+    let local = recipe::describe_answers(&Answers::recommended(), home.path());
+    assert!(local.contains("Reads"), "{local}");
+    assert!(local.contains("Embedding model"), "{local}");
+    assert!(local.contains("Downloads"), "{local}");
+    assert!(local.contains("Search"), "{local}");
+    assert!(local.contains("stays on this machine"), "{local}");
+
+    let cloud = Answers {
+        runtime: Runtime::OpenAi,
+        model: "text-embedding-3-small".to_owned(),
+        api_key_env: Some("OPENAI_API_KEY".to_owned()),
+        ..Answers::recommended()
+    };
+    let summary = recipe::describe_answers(&cloud, home.path());
+    assert!(summary.contains("leaves this machine"), "{summary}");
+    assert!(summary.contains("OpenAI"), "{summary}");
+
+    let remote = Answers {
+        runtime: Runtime::Ollama,
+        model: "nomic-embed-text".to_owned(),
+        base_url: Some("http://example.com:11434".to_owned()),
+        ..Answers::recommended()
+    };
+    let summary = recipe::describe_answers(&remote, home.path());
+    assert!(summary.contains("leaves this machine"), "{summary}");
+    assert!(summary.contains("http://example.com:11434"), "{summary}");
+}
+
+#[test]
+fn wizard_points_to_eval_matrix_and_suggests_meaning_across_languages() {
+    let dir = TempDir::new().expect("temp dir");
+    let picks: Vec<Option<usize>> = recommended_picks().into_iter().map(Some).collect();
+    let mut prompts = scripted(picks, vec![Some(true), Some(false), Some(false)], vec![]);
+    let effects = fake_effects();
+    run_test_wizard(&dir, &mut prompts, &effects).expect("wizard");
+    let emitted = effects.emitted.borrow().join("\n");
+    assert_eq!(emitted.matches(recipe::EVAL_HINT).count(), 4, "{emitted}");
+    assert!(!emitted.contains(recipe::TRY_MEANING_HINT), "{emitted}");
+
+    let dir = TempDir::new().expect("temp dir");
+    let mut different_picks = recommended_picks();
+    different_picks[1] = 1;
+    let picks: Vec<Option<usize>> = different_picks.into_iter().map(Some).collect();
+    let mut prompts = scripted(picks, vec![Some(true), Some(false), Some(false)], vec![]);
+    let effects = fake_effects();
+    let outcome = run_test_wizard(&dir, &mut prompts, &effects).expect("wizard");
+    let WizardOutcome::Written(written) = outcome else {
+        panic!("wizard wrote nothing");
+    };
+    assert_eq!(written.answers.language, Language::Different);
+    let emitted = effects.emitted.borrow().join("\n");
+    assert_eq!(emitted.matches(recipe::EVAL_HINT).count(), 4, "{emitted}");
+    assert!(emitted.contains(recipe::TRY_MEANING_HINT), "{emitted}");
+}
+
+#[test]
+fn options_place_tags_after_name_before_description() {
+    let speed = OptionItem {
+        id: "speed".to_owned(),
+        label: "Speed: faster sync and queries".to_owned(),
+        recommended: true,
+        cost: Cost::unmeasured(None),
+        warning: None,
+        env_var: None,
+    };
+    assert_eq!(
+        display_option_with(&speed, true),
+        "Speed (recommended) (current): faster sync and queries"
+    );
+    let md = OptionItem {
+        id: "markdown".to_owned(),
+        label: "Markdown (.md)".to_owned(),
+        recommended: false,
+        cost: Cost::unmeasured(None),
+        warning: None,
+        env_var: None,
+    };
+    assert_eq!(display_option_with(&md, true), "Markdown (current) (.md)");
+    let dash = OptionItem {
+        id: "dash".to_owned(),
+        label: "Option — details".to_owned(),
+        recommended: true,
+        cost: Cost::unmeasured(None),
+        warning: None,
+        env_var: None,
+    };
+    assert_eq!(
+        display_option_with(&dash, false),
+        "Option (recommended) — details"
+    );
+}
+
+#[test]
+fn initial_cursor_respects_prefer_recommended() {
+    let options = vec![
+        OptionItem {
+            id: "a".to_owned(),
+            label: "A".to_owned(),
+            recommended: false,
+            cost: Cost::unmeasured(None),
+            warning: None,
+            env_var: None,
+        },
+        OptionItem {
+            id: "b".to_owned(),
+            label: "B".to_owned(),
+            recommended: true,
+            cost: Cost::unmeasured(None),
+            warning: None,
+            env_var: None,
+        },
+        OptionItem {
+            id: "c".to_owned(),
+            label: "C".to_owned(),
+            recommended: false,
+            cost: Cost::unmeasured(None),
+            warning: None,
+            env_var: None,
+        },
+    ];
+    assert_eq!(initial_cursor(&options, Some("c"), false), 2);
+    assert_eq!(initial_cursor(&options, Some("c"), true), 1);
+    assert_eq!(initial_cursor(&options, Some("missing"), false), 1);
+    assert_eq!(initial_cursor(&options, None, false), 1);
+    assert_eq!(initial_cursor(&options, None, true), 1);
+
+    let none_rec = vec![options[0].clone(), options[2].clone()];
+    assert_eq!(initial_cursor(&none_rec, Some("c"), true), 1);
+    assert_eq!(initial_cursor(&none_rec, Some("missing"), true), 0);
+}
+
+#[test]
+fn decline_prints_commands() {
+    let dir = TempDir::new().expect("temp dir");
+    let picks: Vec<Option<usize>> = recommended_picks().into_iter().map(Some).collect();
+    let mut prompts = scripted(picks, vec![Some(true), Some(false), Some(false)], vec![]);
+    let effects = fake_effects();
+    let outcome = run_test_wizard(&dir, &mut prompts, &effects).expect("wizard");
+    assert!(matches!(outcome, WizardOutcome::Written(_)));
+    assert_eq!(effects.syncs.get(), 0);
+    assert!(effects.questions.borrow().is_empty());
+    let emitted = effects.emitted.borrow().join("\n");
+    assert!(emitted.contains("basamento sync"), "{emitted}");
+    assert!(emitted.contains("basamento query"), "{emitted}");
+}
+
+#[test]
+fn wizard_cancel_writes_nothing() {
+    // Cancel on the first question.
+    let dir = TempDir::new().expect("temp dir");
+    let mut prompts = scripted(vec![None], vec![], vec![]);
+    let effects = fake_effects();
+    let outcome = run_test_wizard(&dir, &mut prompts, &effects).expect("wizard");
+    assert_eq!(outcome, WizardOutcome::Cancelled);
+    assert_cancelled(&dir, &effects);
+
+    // Answer everything, then decline the write.
+    let dir = TempDir::new().expect("temp dir");
+    let picks: Vec<Option<usize>> = recommended_picks().into_iter().map(Some).collect();
+    let mut prompts = scripted(picks, vec![Some(false)], vec![]);
+    let effects = fake_effects();
+    let outcome = run_test_wizard(&dir, &mut prompts, &effects).expect("wizard");
+    assert_eq!(outcome, WizardOutcome::Cancelled);
+    assert_cancelled(&dir, &effects);
+}
+
+fn assert_cancelled(dir: &TempDir, effects: &FakeEffects) {
+    assert!(!dir.path().join("basamento.toml").exists());
+    assert!(!dir.path().join(".basamento").exists());
+    let emitted = effects.emitted.borrow().join("\n");
+    assert!(emitted.contains("folder untouched"), "{emitted}");
+}
+
+#[test]
+fn wizard_full_flow_writes_toml() {
+    let dir = TempDir::new().expect("temp dir");
+    let picks: Vec<Option<usize>> = recommended_picks().into_iter().map(Some).collect();
+    let mut prompts = scripted(
+        picks,
+        vec![Some(true), Some(true), Some(true)],
+        vec![Some("how often to check?".to_owned())],
+    );
+    let effects = fake_effects();
+    let outcome = run_test_wizard(&dir, &mut prompts, &effects).expect("wizard");
+    let WizardOutcome::Written(written) = outcome else {
+        panic!("wizard wrote nothing");
+    };
+    let config = fs::read_to_string(dir.path().join("basamento.toml")).expect("toml");
+    assert!(config.contains("hybrid"), "{config}");
+    assert!(config.contains(&written.answers.model), "{config}");
+    assert!(dir.path().join(".basamento").is_dir());
+    assert_eq!(effects.syncs.get(), 1);
+    assert_eq!(
+        effects.questions.borrow().as_slice(),
+        ["how often to check?"]
+    );
+    let emitted = effects.emitted.borrow().join("\n");
+    assert!(emitted.contains("Created basamento.toml"), "{emitted}");
+}
