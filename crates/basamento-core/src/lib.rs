@@ -53,6 +53,7 @@ pub mod preview;
 pub mod prompt;
 pub mod qdrant;
 pub mod query;
+pub mod recipe;
 pub mod registry;
 pub mod remote;
 pub mod rerank;

@@ -307,6 +307,11 @@ impl JsonClient {
         Ok((status, value))
     }
 
+    /// Sends a GET request to `url`.
+    pub fn get(&self, url: &str) -> std::result::Result<Reply, PostError> {
+        send_request(self.0.get(url))
+    }
+
     /// Sends `payload` as JSON to `url`, with `bearer` as the authorization when it is given.
     pub fn post(
         &self,
@@ -322,25 +327,31 @@ impl JsonClient {
         if let Some(key) = bearer {
             request = request.header(AUTHORIZATION, format!("Bearer {key}"));
         }
-        match request.send() {
-            Err(err) if err.is_timeout() || err.is_connect() || err.is_request() => {
-                Err(PostError::Dropped)
-            }
-            Err(err) => Err(PostError::Failed(format!(
-                "the embedding service could not be reached: {err}"
-            ))),
-            Ok(response) => {
-                let retry_after = response
-                    .headers()
-                    .get(RETRY_AFTER)
-                    .and_then(|value| value.to_str().ok())
-                    .and_then(|text| text.trim().parse::<u64>().ok());
-                Ok(Reply {
-                    status: response.status().as_u16(),
-                    retry_after,
-                    body: response.text().ok(),
-                })
-            }
+        send_request(request)
+    }
+}
+
+fn send_request(
+    request: reqwest::blocking::RequestBuilder,
+) -> std::result::Result<Reply, PostError> {
+    match request.send() {
+        Err(err) if err.is_timeout() || err.is_connect() || err.is_request() => {
+            Err(PostError::Dropped)
+        }
+        Err(err) => Err(PostError::Failed(format!(
+            "the embedding service could not be reached: {err}"
+        ))),
+        Ok(response) => {
+            let retry_after = response
+                .headers()
+                .get(RETRY_AFTER)
+                .and_then(|value| value.to_str().ok())
+                .and_then(|text| text.trim().parse::<u64>().ok());
+            Ok(Reply {
+                status: response.status().as_u16(),
+                retry_after,
+                body: response.text().ok(),
+            })
         }
     }
 }
