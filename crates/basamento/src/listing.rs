@@ -13,7 +13,7 @@ use basamento_core::{CollectionHit, Freshness, Result};
 pub fn print_collections(rows: &[collections::Row], now: SystemTime) -> Result<()> {
     if rows.is_empty() {
         return out_line(
-            "No collection is registered yet. Run `basamento init` in a folder to start one.",
+            "No collection is registered yet. Run `basamento setup` in a folder to start one.",
         );
     }
     for row in rows {

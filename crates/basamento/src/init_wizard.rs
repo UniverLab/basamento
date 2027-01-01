@@ -16,9 +16,9 @@ pub const CANCELLED: &str = "Cancelled; folder untouched.";
 /// Keys that drive the prompts, shown under each question.
 pub const SELECT_HELP: &str = "↑↓ move · Enter chooses · Esc cancels";
 /// Keys that drive a yes-or-no prompt, shown under it.
-pub const CONFIRM_HELP: &str = "y for yes, n for no · Enter confirms · Esc cancels";
+pub const CONFIRM_HELP: &str = "y/n · Enter confirms · Esc cancels";
 /// Keys that drive a free-text prompt, shown under it.
-pub const TEXT_HELP: &str = "Type the answer · Enter confirms · Esc cancels";
+pub const TEXT_HELP: &str = "Type answer · Enter confirms · Esc cancels";
 
 /// What `run_wizard` wrote: the folder, its name, and whether it was just registered.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -111,6 +111,22 @@ pub trait WizardEffects {
     fn sync_now(&self, written: &WizardWritten) -> Result<()>;
     /// Asks `question` on the written collection and shows the passages.
     fn ask_once(&self, written: &WizardWritten, question: &str) -> Result<()>;
+    /// Whether `written`'s folder holds at least one file the collection would index.
+    fn has_indexable_files(&self, written: &WizardWritten) -> bool {
+        folder_has_indexable_files(&written.root)
+    }
+}
+
+/// Render config for wizard prompts: respects `NO_COLOR` and echoes answers on a new line so
+/// narrow terminals never overflow the prompt row.
+fn wizard_render_config() -> inquire::ui::RenderConfig<'static> {
+    let mut config = if std::env::var_os("NO_COLOR").is_some_and(|value| !value.is_empty()) {
+        inquire::ui::RenderConfig::empty()
+    } else {
+        inquire::ui::RenderConfig::default_colored()
+    };
+    config.answer_from_new_line = true;
+    config
 }
 
 /// Asks through `inquire`: the recommended option preselected, each with its cost.
@@ -163,9 +179,10 @@ impl WizardPrompts for InquirePrompts {
 
     fn text(&mut self, prompt: &str) -> Result<Option<String>> {
         let width = output::terminal_width();
-        let wrapped_prompt = output::wrap_words(prompt, width);
-        let wrapped_help = output::wrap_words(TEXT_HELP, width);
+        let wrapped_prompt = output::wrap_words(prompt, width.saturating_sub(3));
+        let wrapped_help = output::wrap_words(TEXT_HELP, width.saturating_sub(2));
         match inquire::Text::new(&wrapped_prompt)
+            .with_render_config(wizard_render_config())
             .with_help_message(&wrapped_help)
             .prompt()
         {
@@ -206,11 +223,14 @@ fn select_inquire(
     prefer_recommended: bool,
 ) -> Result<Option<usize>> {
     let width = output::terminal_width();
-    let wrapped_prompt = output::wrap_words(prompt, width);
-    let wrapped_help = output::wrap_words(SELECT_HELP, width);
+    let wrapped_prompt = output::wrap_words(prompt, width.saturating_sub(2));
+    let wrapped_help = output::wrap_words(SELECT_HELP, width.saturating_sub(2));
     let display: Vec<String> = options
         .iter()
-        .map(|option| display_option_with(option, current.is_some_and(|id| option.id == id)))
+        .map(|option| {
+            let shown = display_option_with(option, current.is_some_and(|id| option.id == id));
+            output::wrap_option(&shown, width)
+        })
         .collect();
     let names: Vec<String> = options
         .iter()
@@ -218,6 +238,7 @@ fn select_inquire(
         .collect();
     let start = initial_cursor(options, current, prefer_recommended);
     match inquire::Select::new(&wrapped_prompt, display)
+        .with_render_config(wizard_render_config())
         .with_starting_cursor(start)
         .with_help_message(&wrapped_help)
         .with_formatter(&|choice| {
@@ -239,9 +260,10 @@ fn select_inquire(
 
 fn confirm_inquire(prompt: &str, default: bool) -> Result<Option<bool>> {
     let width = output::terminal_width();
-    let wrapped_prompt = output::wrap_words(prompt, width);
-    let wrapped_help = output::wrap_words(CONFIRM_HELP, width);
+    let wrapped_prompt = output::wrap_words(prompt, width.saturating_sub(9));
+    let wrapped_help = output::wrap_words(CONFIRM_HELP, width.saturating_sub(2));
     match inquire::Confirm::new(&wrapped_prompt)
+        .with_render_config(wizard_render_config())
         .with_default(default)
         .with_help_message(&wrapped_help)
         .prompt()
@@ -723,6 +745,24 @@ fn offer_question(
     }
 }
 
+/// Whether `root` currently holds at least one file the collection would index.
+#[must_use]
+pub fn folder_has_indexable_files(root: &Path) -> bool {
+    let config = basamento_core::config::load(root).unwrap_or_default();
+    !basamento_core::scan::scan(root, &config.source)
+        .0
+        .is_empty()
+}
+
+/// Shown when the newly written collection has no files matching the chosen types.
+#[must_use]
+pub fn no_files_line(file_types: &[FileType]) -> String {
+    format!(
+        "No matching files yet. Put {}, then run `basamento sync`.",
+        recipe::file_types_text(file_types)
+    )
+}
+
 /// Runs the wizard in `root`: the questions in order, the summary with a confirm, and the
 /// post-write offers. Nothing is written before the confirm; a cancel leaves the folder
 /// untouched and says so.
@@ -744,6 +784,10 @@ pub fn run_wizard(
         return Ok(WizardOutcome::Cancelled);
     };
     effects.emit(&written_text(&written))?;
+    if !effects.has_indexable_files(&written) {
+        effects.emit(&no_files_line(&written.answers.file_types))?;
+        return Ok(WizardOutcome::Written(Box::new(written)));
+    }
     // Without an index a first question has nothing to search.
     if offer_sync(prompts, effects, &written)? {
         offer_question(prompts, effects, &written)?;

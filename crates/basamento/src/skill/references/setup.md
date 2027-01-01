@@ -5,11 +5,11 @@ A collection is a folder that basamento indexes. Its settings live in `basamento
 ## Start it
 
 ```sh
-basamento init            # in the folder; or: basamento init PATH --name NAME
+basamento setup            # in the folder; or: basamento setup PATH --name NAME
 basamento sync
 ```
 
-`init` writes `basamento.toml` and `.basamento/`, and registers the collection under its name (the folder's name by default). A folder that is already registered keeps its name. `init` does not read the files.
+`setup` writes `basamento.toml` and `.basamento/`, and registers the collection under its name (the folder's name by default). A folder that is already registered keeps its name. `setup` does not read the files.
 
 `sync` reads the `.md`, `.txt` and `.pdf` files under the folder and keeps their passages in the index. A second `sync` with no changes embeds nothing. A file you delete leaves the index on the next `sync`. `.ragignore` at the root excludes files with the same syntax as `.gitignore`.
 

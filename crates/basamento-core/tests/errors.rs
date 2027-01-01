@@ -66,7 +66,7 @@ fn no_collection_names_the_folder_and_the_fix() {
     }
     .to_string();
     assert!(text.contains("/notes/here"));
-    assert!(text.contains("basamento init"));
+    assert!(text.contains("basamento setup"));
 }
 
 #[test]
@@ -97,7 +97,7 @@ fn config_error_names_the_file_and_the_reason() {
     .to_string();
     assert!(text.contains("/notes/basamento.toml"));
     assert!(text.contains("unknown key"));
-    assert!(text.contains("basamento init"));
+    assert!(text.contains("basamento setup"));
 }
 
 #[test]

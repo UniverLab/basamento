@@ -126,7 +126,7 @@ fn query_without_a_collection_names_init() {
     let output = run(dir.path(), &["query", "anything"]);
     assert_eq!(output.status.code(), Some(1));
     assert!(
-        stderr(&output).contains("basamento init"),
+        stderr(&output).contains("basamento setup"),
         "stderr: {}",
         stderr(&output)
     );
@@ -160,7 +160,7 @@ fn sync_without_a_collection_names_init() {
     let dir = TempDir::new().expect("temp dir");
     let output = run(dir.path(), &["sync"]);
     assert_eq!(output.status.code(), Some(1));
-    assert!(stderr(&output).contains("basamento init"));
+    assert!(stderr(&output).contains("basamento setup"));
 }
 
 #[test]
@@ -203,7 +203,7 @@ fn query_json_error_is_json_on_stdout_with_code() {
     assert!(document["error"]["message"]
         .as_str()
         .expect("message")
-        .contains("basamento init"));
+        .contains("basamento setup"));
 }
 
 #[test]
@@ -755,4 +755,78 @@ fn recipe_without_a_terminal_prints_current_recipe_and_writes_nothing() {
     let by_path = run(other.path(), &["recipe", &dir.path().display().to_string()]);
     assert!(by_path.status.success(), "stderr: {}", stderr(&by_path));
     assert_eq!(stdout(&by_path), text);
+}
+
+#[test]
+fn setup_is_listed_and_init_is_a_hidden_alias() {
+    let dir = TempDir::new().expect("temp dir");
+    let help = stdout(&run(dir.path(), &["--help"]));
+    assert!(help.contains("  setup"), "help missing setup: {help}");
+    assert!(!help.contains("init"), "help must hide init: {help}");
+
+    let setup_help = stdout(&run(dir.path(), &["setup", "--help"]));
+    assert!(
+        !setup_help.contains("init"),
+        "setup --help must hide init: {setup_help}"
+    );
+    assert!(setup_help.contains("--name"), "{setup_help}");
+    assert!(setup_help.contains("--yes"), "{setup_help}");
+
+    let via_setup = TempDir::new().expect("temp dir");
+    let via_init = TempDir::new().expect("temp dir");
+    let s_dir = via_setup.path().join("col");
+    let i_dir = via_init.path().join("col");
+    fs::create_dir_all(&s_dir).expect("setup dir");
+    fs::create_dir_all(&i_dir).expect("init dir");
+    let s_out = run(&s_dir, &["setup", "--name", "docs", "--yes"]);
+    let i_out = run(&i_dir, &["init", "--name", "docs", "--yes"]);
+    assert!(s_out.status.success(), "stderr: {}", stderr(&s_out));
+    assert!(i_out.status.success(), "stderr: {}", stderr(&i_out));
+    assert_eq!(
+        stdout(&s_out).replace(&s_dir.display().to_string(), "<dir>"),
+        stdout(&i_out).replace(&i_dir.display().to_string(), "<dir>")
+    );
+    assert_eq!(
+        fs::read_to_string(s_dir.join("basamento.toml")).expect("setup toml"),
+        fs::read_to_string(i_dir.join("basamento.toml")).expect("init toml")
+    );
+}
+
+#[test]
+fn no_basamento_init_remains_in_user_facing_text() {
+    let dir = TempDir::new().expect("temp dir");
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let sources = vec![
+        ("--help".to_owned(), stdout(&run(dir.path(), &["--help"]))),
+        (
+            "setup --help".to_owned(),
+            stdout(&run(dir.path(), &["setup", "--help"])),
+        ),
+        (
+            "skill --references".to_owned(),
+            stdout(&run(dir.path(), &["skill", "--references"])),
+        ),
+    ];
+    for (name, text) in sources {
+        assert!(
+            !text.contains("basamento init"),
+            "`basamento init` found in {name}"
+        );
+    }
+    let files = [
+        "README.md",
+        "docs/reference/commands.md",
+        "docs/reference/config.md",
+        "docs/reference/errors.md",
+        "docs/reference/json.md",
+        "crates/basamento-core/src/error.rs",
+        "crates/basamento/src/listing.rs",
+    ];
+    for rel in files {
+        let text = fs::read_to_string(root.join(rel)).expect(rel);
+        assert!(
+            !text.contains("basamento init"),
+            "`basamento init` found in {rel}"
+        );
+    }
 }

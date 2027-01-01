@@ -821,15 +821,10 @@ fn model_where(answers: &Answers) -> String {
     }
 }
 
-/// The readable list of the file types `answers` keeps, joined with commas and `and`.
+/// The readable list of `file_types`, joined with commas and `and`.
 #[must_use]
-fn file_types_text(answers: &Answers) -> String {
-    let mut names: Vec<&str> = answers
-        .file_types
-        .iter()
-        .copied()
-        .map(FileType::label)
-        .collect();
+pub fn file_types_text(file_types: &[FileType]) -> String {
+    let mut names: Vec<&str> = file_types.iter().copied().map(FileType::label).collect();
     match names.len() {
         0 => "no file types".to_owned(),
         1 => names.remove(0).to_owned(),
@@ -924,7 +919,7 @@ fn privacy_text(answers: &Answers) -> String {
 #[must_use]
 pub fn describe_answers(answers: &Answers, home: &Path) -> String {
     let mut lines = vec![
-        format!("Reads {}.", file_types_text(answers)),
+        format!("Reads {}.", file_types_text(&answers.file_types)),
         format!(
             "Embedding model {} runs {}.",
             answers.model,

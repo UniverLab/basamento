@@ -71,7 +71,8 @@ enum CacheAction {
 #[derive(Subcommand)]
 enum Command {
     /// Start a collection in a folder: writes basamento.toml and .basamento/, and registers it
-    Init {
+    #[command(alias = "init")]
+    Setup {
         /// Folder to start in (default: the current folder)
         path: Option<PathBuf>,
         /// Name of the collection (default: the folder's name)
@@ -420,8 +421,8 @@ fn print_mcp_config(client: Client) -> Result<ExitCode> {
 
 fn run(command: Command) -> Result<ExitCode> {
     match command {
-        Command::Init { path, name, yes } => {
-            cmd_init(path, name.as_deref(), yes).map(|()| ExitCode::SUCCESS)
+        Command::Setup { path, name, yes } => {
+            cmd_setup(path, name.as_deref(), yes).map(|()| ExitCode::SUCCESS)
         }
         Command::Recipe { path } => recipe_cmd::cmd_recipe(path).map(|()| ExitCode::SUCCESS),
         Command::Sync {
@@ -525,11 +526,8 @@ pub(crate) fn load_registry() -> Result<Registry> {
     Registry::load(&registry::default_path()?)
 }
 
-fn cmd_init(path: Option<PathBuf>, name: Option<&str>, yes: bool) -> Result<()> {
-    let dir = match path {
-        Some(path) => cwd()?.join(path),
-        None => cwd()?,
-    };
+fn cmd_setup(path: Option<PathBuf>, name: Option<&str>, yes: bool) -> Result<()> {
+    let dir = path.map_or_else(cwd, |p| cwd().map(|d| d.join(p)))?;
     // A folder that already has a collection keeps today's message, with no wizard.
     if !dir.join(basamento_core::config::CONFIG_FILE).is_file()
         && !yes
@@ -539,10 +537,10 @@ fn cmd_init(path: Option<PathBuf>, name: Option<&str>, yes: bool) -> Result<()> 
     {
         return recipe_cmd::cmd_init_wizard(&dir);
     }
-    cmd_init_plain(&dir, name)
+    cmd_setup_plain(&dir, name)
 }
 
-fn cmd_init_plain(dir: &Path, name: Option<&str>) -> Result<()> {
+fn cmd_setup_plain(dir: &Path, name: Option<&str>) -> Result<()> {
     let mut registry = load_registry()?;
     let (outcome, name, newly) = collections::init_collection(dir, name, &mut registry)?;
     let registration = if newly {

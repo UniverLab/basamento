@@ -52,6 +52,7 @@ struct FakeEffects {
     emitted: RefCell<Vec<String>>,
     syncs: Cell<usize>,
     questions: RefCell<Vec<String>>,
+    has_files: Option<bool>,
 }
 
 impl WizardEffects for FakeEffects {
@@ -100,6 +101,11 @@ impl WizardEffects for FakeEffects {
         self.questions.borrow_mut().push(question.to_owned());
         Ok(())
     }
+
+    fn has_indexable_files(&self, written: &WizardWritten) -> bool {
+        self.has_files
+            .unwrap_or_else(|| folder_has_indexable_files(&written.root))
+    }
 }
 
 fn fake_effects() -> FakeEffects {
@@ -107,6 +113,14 @@ fn fake_effects() -> FakeEffects {
         emitted: RefCell::new(Vec::new()),
         syncs: Cell::new(0),
         questions: RefCell::new(Vec::new()),
+        has_files: Some(true),
+    }
+}
+
+fn fake_effects_scanning() -> FakeEffects {
+    FakeEffects {
+        has_files: None,
+        ..fake_effects()
     }
 }
 
@@ -515,4 +529,199 @@ fn wizard_full_flow_writes_toml() {
     );
     let emitted = effects.emitted.borrow().join("\n");
     assert!(emitted.contains("Created basamento.toml"), "{emitted}");
+}
+
+#[test]
+fn empty_folder_ends_with_no_files_line_and_skips_offers() {
+    let dir = TempDir::new().expect("temp dir");
+    let picks: Vec<Option<usize>> = recommended_picks().into_iter().map(Some).collect();
+    // Only the write confirm may be consumed; sync/question values wait unused.
+    let mut prompts = scripted(
+        picks,
+        vec![Some(true), Some(true), Some(true)],
+        vec![Some("ignored?".to_owned())],
+    );
+    let effects = fake_effects_scanning();
+    let outcome = run_test_wizard(&dir, &mut prompts, &effects).expect("wizard");
+    assert!(matches!(outcome, WizardOutcome::Written(_)));
+    assert!(dir.path().join("basamento.toml").is_file());
+    assert!(dir.path().join(".basamento").is_dir());
+    assert_eq!(effects.syncs.get(), 0);
+    assert!(effects.questions.borrow().is_empty());
+    assert_eq!(prompts.confirms.len(), 2, "sync/question not offered");
+    let emitted = effects.emitted.borrow();
+    let last = emitted.last().expect("last line");
+    assert_eq!(last, &no_files_line(&FileType::ALL));
+    assert!(last.contains("Markdown (.md)"), "{last}");
+    assert!(last.contains("Plain text (.txt)"), "{last}");
+    assert!(last.contains("PDF (.pdf)"), "{last}");
+    assert!(last.contains("basamento sync"), "{last}");
+}
+
+#[test]
+fn excluded_only_folder_ends_with_no_files_line_for_chosen_types() {
+    // Only an unindexed extension (.png).
+    let dir = TempDir::new().expect("temp dir");
+    fs::write(dir.path().join("image.png"), [0x89, b'P', b'N', b'G']).expect("png");
+    let picks: Vec<Option<usize>> = recommended_picks().into_iter().map(Some).collect();
+    let mut prompts = scripted(picks, vec![Some(true)], vec![]);
+    let effects = fake_effects_scanning();
+    let outcome = run_test_wizard(&dir, &mut prompts, &effects).expect("wizard");
+    assert!(matches!(outcome, WizardOutcome::Written(_)));
+    assert_eq!(effects.syncs.get(), 0);
+    assert!(effects.questions.borrow().is_empty());
+    assert_eq!(
+        effects.emitted.borrow().last().expect("last line"),
+        &no_files_line(&FileType::ALL)
+    );
+
+    // Only .md present while PDF-only is chosen (.ragignore excludes *.md).
+    let dir = TempDir::new().expect("temp dir");
+    fs::write(dir.path().join("note.md"), "# Note\n").expect("md");
+    let mut picks = recommended_picks();
+    picks[0] = 3; // PDF only
+    let picks: Vec<Option<usize>> = picks.into_iter().map(Some).collect();
+    let mut prompts = scripted(picks, vec![Some(true)], vec![]);
+    let effects = fake_effects_scanning();
+    let outcome = run_test_wizard(&dir, &mut prompts, &effects).expect("wizard");
+    assert!(matches!(outcome, WizardOutcome::Written(_)));
+    assert_eq!(effects.syncs.get(), 0);
+    assert!(effects.questions.borrow().is_empty());
+    let emitted = effects.emitted.borrow();
+    let last = emitted.last().expect("last line");
+    assert_eq!(last, &no_files_line(&[FileType::Pdf]));
+    assert!(!last.contains("Markdown"), "{last}");
+    assert!(last.contains("PDF (.pdf)"), "{last}");
+    assert!(last.contains("basamento sync"), "{last}");
+}
+
+fn assert_wrapped_between_words(label: &str, original: &str, wrapped: &str, max_width: usize) {
+    let orig_words: Vec<&str> = original.split_whitespace().collect();
+    let wrap_words: Vec<&str> = wrapped.split_whitespace().collect();
+    assert_eq!(wrap_words, orig_words, "{label} split a word:\n{wrapped}");
+    for line in wrapped.lines() {
+        let len = line.chars().count();
+        if len > max_width {
+            let trimmed = line.trim();
+            assert!(
+                !trimmed.contains(' ') && (trimmed.contains('/') || trimmed.contains("://")),
+                "{label} exceeded {max_width} ({len}): {line}"
+            );
+        }
+    }
+}
+
+fn assert_wizard_options_fit(width: usize) {
+    let tags = FakeTags;
+    let groups = [
+        file_type_options(),
+        language_options(),
+        goal_options(),
+        runtime_options(),
+        model_options(Runtime::Onnx, Goal::Speed, None, &tags).expect("onnx"),
+        model_options(
+            Runtime::Ollama,
+            Goal::Speed,
+            Some("http://example.com:11434"),
+            &tags,
+        )
+        .expect("ollama"),
+        model_options(Runtime::OpenAi, Goal::Speed, None, &tags).expect("openai"),
+        mode_options(Language::Same),
+        mode_options(Language::Different),
+    ];
+    for group in &groups {
+        for option in group {
+            for is_current in [false, true] {
+                let shown = display_option_with(option, is_current);
+                let wrapped = output::wrap_option(&shown, width);
+                let orig_words: Vec<&str> = shown.split_whitespace().collect();
+                let wrap_words: Vec<&str> = wrapped.split_whitespace().collect();
+                assert_eq!(wrap_words, orig_words, "option({width}) split:\n{wrapped}");
+                for (index, line) in wrapped.lines().enumerate() {
+                    let max = if index == 0 {
+                        width.saturating_sub(2)
+                    } else {
+                        assert!(line.starts_with("  "), "option({width}): {line}");
+                        width
+                    };
+                    let len = line.chars().count();
+                    if len > max {
+                        let trimmed = line.trim();
+                        assert!(
+                            !trimmed.contains(' ')
+                                && (trimmed.contains('/') || trimmed.contains("://")),
+                            "option({width}) exceeded {max} ({len}): {line}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn wizard_text_wraps_cleanly_at_45_to_60_80_and_100() {
+    let home = TempDir::new().expect("home");
+    let total = WIZARD_QUESTIONS.len();
+    let written = WizardWritten {
+        root: PathBuf::from("/tmp/my-notes"),
+        name: "my-notes".to_owned(),
+        newly: true,
+        models: "I embed with intfloat/multilingual-e5-small (default).\nMy second pass is off."
+            .to_owned(),
+        answers: Answers::recommended(),
+    };
+    let summaries = [
+        recipe::describe_answers(&Answers::recommended(), home.path()),
+        recipe::describe_answers(
+            &Answers {
+                goal: Goal::Quality,
+                rerank: rerank::MODEL_NAME.to_owned(),
+                ..Answers::recommended()
+            },
+            home.path(),
+        ),
+        recipe::describe_answers(
+            &Answers {
+                runtime: Runtime::Ollama,
+                model: "nomic-embed-text".to_owned(),
+                base_url: Some("http://example.com:11434".to_owned()),
+                ..Answers::recommended()
+            },
+            home.path(),
+        ),
+        written_text(&written),
+        no_files_line(&FileType::ALL),
+        no_files_line(&[FileType::Pdf]),
+    ];
+    let confirms = [
+        "Write this collection with these settings?",
+        "Sync now and index the files?",
+        "Ask a first question now?",
+    ];
+    let widths: Vec<usize> = (45..=60).chain([80, 100]).collect();
+    for width in widths {
+        for (i, q) in WIZARD_QUESTIONS.iter().enumerate() {
+            let prompt = format!("{}/{total} {}", i + 1, q.label());
+            let wrapped = output::wrap_words(&prompt, width.saturating_sub(2));
+            assert_wrapped_between_words("prompt", &prompt, &wrapped, width.saturating_sub(2));
+        }
+        assert_wizard_options_fit(width);
+        for help in [SELECT_HELP, CONFIRM_HELP, TEXT_HELP] {
+            let wrapped = output::wrap_words(help, width.saturating_sub(2));
+            assert_wrapped_between_words("help", help, &wrapped, width.saturating_sub(2));
+        }
+        for confirm in confirms {
+            let wrapped = output::wrap_words(confirm, width.saturating_sub(9));
+            assert_wrapped_between_words("confirm", confirm, &wrapped, width.saturating_sub(9));
+        }
+        let text_q = "Your question:";
+        let wrapped = output::wrap_words(text_q, width.saturating_sub(3));
+        assert_wrapped_between_words("text", text_q, &wrapped, width.saturating_sub(3));
+        for summary in &summaries {
+            let wrapped = output::wrap_words(summary, width);
+            assert_wrapped_between_words("summary", summary, &wrapped, width);
+        }
+    }
 }

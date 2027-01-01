@@ -94,6 +94,13 @@ pub fn wrap_words(text: &str, width: usize) -> String {
         .join("\n")
 }
 
+/// Wraps one `inquire::Select` option to fit inside `width` columns, leaving room for the
+/// two-column cursor prefix (`> ` / `  `) and indenting continuation lines by two spaces.
+#[must_use]
+pub fn wrap_option(text: &str, width: usize) -> String {
+    wrap_words(text, width.saturating_sub(2)).replace('\n', "\n  ")
+}
+
 /// Runs `run` with the wizard output context switched on: prose printed during a sync or a
 /// first question started from a wizard wraps to the terminal width, and `run_sync` skips
 /// the model lines the wizard already printed once. Outside the wizard everything prints
@@ -333,5 +340,35 @@ mod tests {
         );
         assert_eq!(wrap_words(text, 0), text);
         assert!(terminal_width() > 0);
+    }
+
+    #[test]
+    fn wrap_option_fits_with_cursor_prefix_at_45_and_60_columns() {
+        let option = "Quality: adds seconds to every question; better order (465.3 MB).";
+        for width in [45, 60] {
+            let wrapped = wrap_option(option, width);
+            let lines: Vec<&str> = wrapped.lines().collect();
+            assert!(lines.len() > 1, "width {width}: {wrapped}");
+            for (index, line) in lines.iter().enumerate() {
+                if index == 0 {
+                    assert!(
+                        line.chars().count() + 2 <= width,
+                        "width {width} first line exceeded: {line}"
+                    );
+                } else {
+                    assert!(
+                        line.starts_with("  "),
+                        "width {width} continuation missing indent: {line}"
+                    );
+                    assert!(
+                        line.chars().count() <= width,
+                        "width {width} continuation exceeded: {line}"
+                    );
+                }
+            }
+            let rejoined: Vec<&str> = wrapped.split_whitespace().collect();
+            let original: Vec<&str> = option.split_whitespace().collect();
+            assert_eq!(rejoined, original, "width {width} split a word");
+        }
     }
 }

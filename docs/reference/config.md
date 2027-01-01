@@ -2,7 +2,7 @@
 
 Every key of `basamento.toml` with its default, and the settings that go with them. A secret is never written in the file: a key that holds one names the variable that holds it.
 
-`basamento init` writes every key with its default in a comment, so an empty `basamento.toml` works: a missing section or key takes its default. The keys, by section:
+`basamento setup` writes every key with its default in a comment, so an empty `basamento.toml` works: a missing section or key takes its default. The keys, by section:
 
 ## Keys and defaults
 
@@ -109,7 +109,7 @@ A missing file stops with a message that names it. The model's identity is a has
 
 | Key | Default | Meaning |
 |---|---|---|
-| `matrix` | none | A table `[eval.matrix]`: one key per setting, written as `"section.key"`, with the values that `eval --matrix` compares (and that `eval --guide` can write); see [Eval](commands.md#eval). `init` writes a commented example with `chunk.strategy` and `retrieve.mode`; uncommenting it is valid |
+| `matrix` | none | A table `[eval.matrix]`: one key per setting, written as `"section.key"`, with the values that `eval --matrix` compares (and that `eval --guide` can write); see [Eval](commands.md#eval). `setup` writes a commented example with `chunk.strategy` and `retrieve.mode`; uncommenting it is valid |
 
 ## Other formats and scanned PDFs
 
@@ -295,7 +295,7 @@ Google Drive, S3, R2 and Azure Blob ran only against imitations or in memory, no
 
 ## Settings
 
-`basamento.toml` has one section per stage. A missing section or key takes its default, so an empty file works. `init` writes every key with its default in a comment.
+`basamento.toml` has one section per stage. A missing section or key takes its default, so an empty file works. `setup` writes every key with its default in a comment.
 
 ```toml
 [source]
@@ -384,6 +384,6 @@ An unknown key, a wrong type or a value that is not accepted stops the command b
 
 `basamento config` prints the settings the collection resolves to, as TOML text; `basamento config --json` prints the same settings as one JSON object. Reading the printed TOML back gives the same settings.
 
-An environment replaces the `[source]` or `[store]` section (or both) of the file when you pass `--env NAME` to `sync`, `query`, `status`, `eval`, `config`, `mcp` or `watch`. Write it as `[env.NAME.source]` or `[env.NAME.store]`, with `type` set, because the whole section is replaced and nothing is merged. Each environment keeps its own index in `.basamento/env/NAME/`, so syncing one never changes another. An unknown name stops `sync`, `query`, `eval`, `config` and `mcp` with an error that lists the names that exist; `status` reports it as `broken` with the same list. `local` is reserved, and `init` does not take `--env`.
+An environment replaces the `[source]` or `[store]` section (or both) of the file when you pass `--env NAME` to `sync`, `query`, `status`, `eval`, `config`, `mcp` or `watch`. Write it as `[env.NAME.source]` or `[env.NAME.store]`, with `type` set, because the whole section is replaced and nothing is merged. Each environment keeps its own index in `.basamento/env/NAME/`, so syncing one never changes another. An unknown name stops `sync`, `query`, `eval`, `config` and `mcp` with an error that lists the names that exist; `status` reports it as `broken` with the same list. `local` is reserved, and `setup` does not take `--env`.
 
 Queries and syncs work from any subfolder: they use the nearest parent folder that has a `basamento.toml`.
