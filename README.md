@@ -77,7 +77,7 @@ A recipe is one set of pieces. You list the values to try under `[eval.matrix]` 
 
    The first sync says which model the collection uses and why (the embedding model and the second pass, as `init` does), then downloads the embedding model (about 470 MB) before any file is read. It prints what it fetches, from where and how big it is, then shows progress on stderr while it reads the Markdown (plain text with simple markup such as headings), text and PDF files. It ends with one line: how many files changed, how many passages were embedded, the size of the index and which files were skipped, and why.
 
-4. **Write your questions.** Put one question per line in `eval/qa.jsonl`, naming the source that holds its answer: a file and a heading, or a page for a PDF. For example:
+4. **Write your questions.** Run `basamento eval --add-questions`: it asks for a question, shows up to 8 passages that might answer it, and lets you pick the ones that do (their numbers like `1,3`), name a file instead, say `none` to keep the question without an expected source, or `skip` to leave it out. An empty question ends. Each accepted question is appended to `eval/qa.jsonl` at once, and after each one it shows the count and how many are missing to reach 30. Write each question in your own words, not copied from the passage. The file holds one question per line, each naming the source that holds its answer: a file and a heading, or a page for a PDF. For example:
 
    ```json
    {"query": "how often do I check the balance", "expected_sources": [{"path": "notes/scale.md", "heading": "Calibration"}]}

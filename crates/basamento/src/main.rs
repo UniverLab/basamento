@@ -37,6 +37,7 @@ use basamento_core::{
 };
 mod banner;
 mod compare_cmd;
+mod eval_wizard;
 mod init_wizard;
 mod listing;
 mod matrix_cmd;
@@ -260,6 +261,10 @@ enum Command {
         /// than this value
         #[arg(long, value_name = "DROP", requires = "compare")]
         max_drop: Option<f64>,
+        /// Ask for questions and append them to `eval/qa.jsonl`, showing up to 8 results to
+        /// pick from for each one
+        #[arg(long, conflicts_with_all = ["failures", "min_recall", "compare", "matrix"])]
+        add_questions: bool,
     },
     /// Serve the collections to an agent over MCP (standard input and output), or print the
     /// configuration to paste for a client with `--config`
@@ -461,7 +466,11 @@ fn run(command: Command) -> Result<ExitCode> {
             compare,
             allow_different,
             max_drop,
+            add_questions,
         } => {
+            if add_questions {
+                return cmd_add_questions(set).map(|()| ExitCode::SUCCESS);
+            }
             if let Some(names) = compare {
                 compare_cmd::cmd_compare(names, set, k, json, max_drop, allow_different)
             } else if matrix {
@@ -878,6 +887,31 @@ fn cmd_eval(
     } else {
         out(eval::render(&report, failures))
     }
+}
+
+/// Asks for questions and appends them to the questions file, with the index's own
+/// results to pick from. Without a terminal it stops with the line format.
+fn cmd_add_questions(set: Option<PathBuf>) -> Result<()> {
+    let here = cwd()?;
+    let root = collection_root(&here)?;
+    let config = basamento_core::config::load(&root)?;
+    let store = basamento_core::pipeline::open_collection_store(&root, None)?;
+    let mut progress = ProgressPrinter::default();
+    let mut embedder = load_for_collection(&root, None, &config.embed, &mut |event| {
+        progress.print(&event)
+    })?;
+    let qa_path = eval_wizard::qa_path_for(&root, set, &here);
+    let mut prompts = eval_wizard::InquireEvalPrompts;
+    let ctx = basamento_core::eval_add::AddCtx {
+        root: &root,
+        qa_path: &qa_path,
+        store: store.as_ref(),
+        config: &config,
+        embedder: embedder.as_mut(),
+        terminal: eval_wizard::terminal_present(),
+    };
+    basamento_core::eval_add::run_add(ctx, &mut prompts)?;
+    Ok(())
 }
 
 fn cmd_collections(action: Option<CollectionsAction>) -> Result<()> {

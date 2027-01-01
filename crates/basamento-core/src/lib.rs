@@ -30,6 +30,7 @@ pub mod contract;
 pub mod embed;
 pub mod error;
 pub mod eval;
+pub mod eval_add;
 pub mod filter;
 pub mod freshness;
 pub mod frontmatter;

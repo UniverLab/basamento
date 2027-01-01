@@ -388,7 +388,7 @@ ael.Component("evaluation") {
 }
 
 impl.Bind(ref.component("evaluation")) {
-    owns = [impl.glob("crates/basamento-core/src/eval.rs"), impl.glob("crates/basamento-core/src/matrix/**")]
+    owns = [impl.glob("crates/basamento-core/src/eval.rs"), impl.glob("crates/basamento-core/src/eval_add.rs"), impl.glob("crates/basamento-core/src/matrix/**")]
 }
 
 ael.Component("compare-command") {
