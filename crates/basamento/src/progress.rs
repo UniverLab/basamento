@@ -65,7 +65,15 @@ impl ProgressPrinter {
             }
             Progress::DownloadProgress { name, done, total } => self
                 .format_download_progress(name, *done, *total, now)
-                .map(|line| wrap_printer_line(&line)),
+                .map(|line| {
+                    // A terminal redraw is fitted to one row already; wrapping it would
+                    // leave every update behind instead of rewriting it.
+                    if self.terminal {
+                        line
+                    } else {
+                        wrap_printer_line(&line)
+                    }
+                }),
             Progress::Embed {
                 done,
                 total,
@@ -132,19 +140,12 @@ impl ProgressPrinter {
                 return None;
             }
             self.last_dl_at = Some(now);
-            let done_text = size_text(done);
-            let total_text = size_text(total);
-            if is_end {
-                self.dl_line_open = false;
-                Some(format!(
-                    "\rDownloading {name}: {done_text} / {total_text} ({pct}%)\n"
-                ))
-            } else {
-                self.dl_line_open = true;
-                Some(format!(
-                    "\rDownloading {name}: {done_text} / {total_text} ({pct}%)"
-                ))
-            }
+            // One column is left free so that the cursor never moves to the next row.
+            let line = fit_progress(name, done, total, pct, terminal_width().saturating_sub(1));
+            let newline = if is_end { "\n" } else { "" };
+            self.dl_line_open = !is_end;
+            // `ESC [ K` clears what a longer previous update left at the end of the row.
+            Some(format!("\r{line}\x1b[K{newline}"))
         } else {
             let bucket = if is_end { 10 } else { pct / 10 };
             if bucket == 0 && !is_end {
@@ -161,6 +162,22 @@ impl ProgressPrinter {
             ))
         }
     }
+}
+
+/// The longest form of a download update that fits in `width` columns: with the amounts,
+/// then without them, then cut.
+fn fit_progress(name: &str, done: u64, total: u64, pct: u64, width: usize) -> String {
+    let amounts = format!("{} / {}", size_text(done), size_text(total));
+    let forms = [
+        format!("Downloading {name}: {amounts} ({pct}%)"),
+        format!("{name}: {amounts} ({pct}%)"),
+        format!("{name} {pct}%"),
+    ];
+    let fits = forms.iter().find(|form| form.chars().count() <= width);
+    fits.map_or_else(
+        || forms[2].chars().take(width).collect(),
+        std::clone::Clone::clone,
+    )
 }
 
 /// Wraps a finished progress line to the terminal width inside the wizard context,
@@ -306,6 +323,25 @@ mod tests {
             assert!(redraw.starts_with('\r'), "{redraw:?}");
             assert!(redraw.contains("10%"), "{redraw:?}");
         });
+    }
+
+    #[test]
+    fn a_terminal_download_update_fits_one_row_at_narrow_widths() {
+        let total = 470_268_510;
+        for name in [
+            "model.onnx",
+            "tokenizer.json",
+            "onnxruntime-linux-x64-1.24.2.tgz",
+        ] {
+            for width in [44, 59, 79] {
+                let line = fit_progress(name, total, total, 100, width);
+                assert!(line.chars().count() <= width, "{width}: {line}");
+                assert!(line.contains(name) && line.contains("100%"), "{line}");
+            }
+        }
+        let wide = fit_progress("model.onnx", total, total, 100, 79);
+        assert!(wide.starts_with("Downloading model.onnx: "), "{wide}");
+        assert_eq!(fit_progress("model.onnx", 1, 2, 50, 5), "model");
     }
 
     #[test]
