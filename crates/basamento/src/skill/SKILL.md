@@ -59,7 +59,7 @@ Use this path when the user wants a new collection, or asks which settings find 
 
 The steps, in order:
 
-1. Start the collection with `basamento init`, then run `basamento sync`. Look at `basamento status` if the output is unclear.
+1. Start the collection with `basamento init`, then run `basamento sync`. To change the recipe later without editing `basamento.toml` by hand, use `basamento recipe`. Look at `basamento status` if the output is unclear.
 2. Ask the user for real questions, with the file and the heading or page where each answer is. Write them to `eval/qa.jsonl`, and check each annotation against the file yourself. Aim for at least 30 questions: below that the table is called weak. Set some aside as `eval/holdout.jsonl`, to confirm the choice; never tune on them.
 3. Run `basamento eval` to get a baseline, then `basamento eval --failures` to see which misses are search failures and which are wrong annotations. Fix the annotations first.
 4. Change one or two axes at a time, in `[chunk]`, `[embed]`, `[retrieve]` or `[parse]`, and measure again. Every chunking and embedding combination is built from the files, so each change costs a re-split or a re-embed; a matrix over many axes costs much more.

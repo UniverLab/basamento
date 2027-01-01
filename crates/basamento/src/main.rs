@@ -41,6 +41,7 @@ mod init_wizard;
 mod listing;
 mod matrix_cmd;
 mod model_lines;
+mod recipe_cmd;
 mod skill;
 mod watch_cmd;
 use clap::{Parser, Subcommand, ValueEnum};
@@ -75,6 +76,11 @@ enum Command {
         /// Skip the setup wizard and write the default settings at once
         #[arg(long)]
         yes: bool,
+    },
+    /// Show or change the recipe of an existing collection
+    Recipe {
+        /// Folder of the collection (default: the current folder)
+        path: Option<PathBuf>,
     },
     /// Keep the collections up to date while their files change, printing each update
     Watch {
@@ -296,7 +302,7 @@ enum CollectionsAction {
 }
 
 /// The arguments of one `query`. A `None` limit or mode is read from `basamento.toml`.
-struct Search {
+pub(crate) struct Search {
     text: String,
     json: bool,
     limit: Option<usize>,
@@ -406,6 +412,7 @@ fn run(command: Command) -> Result<ExitCode> {
         Command::Init { path, name, yes } => {
             cmd_init(path, name.as_deref(), yes).map(|()| ExitCode::SUCCESS)
         }
+        Command::Recipe { path } => recipe_cmd::cmd_recipe(path).map(|()| ExitCode::SUCCESS),
         Command::Sync {
             env,
             dry_run,
@@ -487,7 +494,7 @@ fn run(command: Command) -> Result<ExitCode> {
     }
 }
 
-fn cwd() -> Result<PathBuf> {
+pub(crate) fn cwd() -> Result<PathBuf> {
     std::env::current_dir().map_err(|source| Error::Io {
         path: PathBuf::from("."),
         source,
@@ -495,7 +502,7 @@ fn cwd() -> Result<PathBuf> {
 }
 
 /// The registry of collections in the user's Basamento home folder.
-fn load_registry() -> Result<Registry> {
+pub(crate) fn load_registry() -> Result<Registry> {
     Registry::load(&registry::default_path()?)
 }
 
@@ -511,69 +518,9 @@ fn cmd_init(path: Option<PathBuf>, name: Option<&str>, yes: bool) -> Result<()> 
         && std::io::stdin().is_terminal()
         && std::io::stdout().is_terminal()
     {
-        return cmd_init_wizard(&dir);
+        return recipe_cmd::cmd_init_wizard(&dir);
     }
     cmd_init_plain(&dir, name)
-}
-
-/// Runs the setup wizard: banner first, then the questions, the summary and the offers.
-fn cmd_init_wizard(dir: &Path) -> Result<()> {
-    banner::for_init()?;
-    let home = basamento_core::embed::default_home()?;
-    let tags = basamento_core::embed::remote::HttpOllamaTags::default();
-    let mut prompts = init_wizard::InquirePrompts;
-    init_wizard::run_wizard(dir, None, &mut prompts, &tags, &home, &LiveEffects).map(|_| ())
-}
-
-/// The wizard's side effects on the real machine: terminal output, files, sync and query.
-struct LiveEffects;
-
-impl init_wizard::WizardEffects for LiveEffects {
-    fn emit(&self, text: &str) -> Result<()> {
-        out_line(text)
-    }
-
-    fn write_new(
-        &self,
-        root: &Path,
-        name: Option<&str>,
-        answers: &basamento_core::recipe::Answers,
-    ) -> Result<init_wizard::WizardWritten> {
-        let mut registry = load_registry()?;
-        let (outcome, name, newly) = collections::init_collection(root, name, &mut registry)?;
-        let (InitOutcome::Created { root } | InitOutcome::AlreadyExists { root }) = outcome;
-        let config = basamento_core::recipe::write_answers(&root, answers)?;
-        let models = model_lines::for_config(&root, &config).unwrap_or_default();
-        Ok(init_wizard::WizardWritten {
-            root,
-            name,
-            newly,
-            models,
-            answers: answers.clone(),
-        })
-    }
-
-    fn sync_now(&self, written: &init_wizard::WizardWritten) -> Result<()> {
-        run_sync(&written.root, None, false, false, false, false)
-    }
-
-    fn ask_once(&self, written: &init_wizard::WizardWritten, question: &str) -> Result<()> {
-        let search = Search {
-            text: question.to_owned(),
-            json: false,
-            limit: None,
-            mode: None,
-            no_sync: false,
-            no_rerank: false,
-            filter: None,
-            names: Vec::new(),
-            all: false,
-            env: None,
-            by_document: false,
-        };
-        let selection = vec![(written.name.clone(), written.root.clone())];
-        run_search(&written.root, &selection, &search).map(|_| ())
-    }
 }
 
 fn cmd_init_plain(dir: &Path, name: Option<&str>) -> Result<()> {
@@ -599,7 +546,7 @@ fn cmd_init_plain(dir: &Path, name: Option<&str>) -> Result<()> {
                 .and_then(|config| model_lines::for_config(&root, &config))
                 .unwrap_or_default();
             format!(
-                "basamento.toml already exists in {}, so nothing was changed.\n{registration}\nRun `basamento sync` to index its files.\n{models}",
+                "basamento.toml already exists in {}, so nothing was changed.\n{registration}\nRun `basamento recipe` to change its recipe, or `basamento sync` to index its files.\n{models}",
                 root.display()
             )
         }
@@ -627,7 +574,7 @@ fn cmd_sync(
 
 /// Syncs the collection at `root`: the same pipeline `cmd_sync` runs, so the wizard's offer
 /// to sync now behaves exactly like the command.
-fn run_sync(
+pub(crate) fn run_sync(
     root: &Path,
     env: Option<&str>,
     dry_run: bool,
@@ -786,7 +733,11 @@ fn cmd_query(search: &Search) -> Result<ExitCode> {
 
 /// Runs `search` over `selection` and shows the passages: the same runner `cmd_query` uses,
 /// so the wizard's first question behaves exactly like the command.
-fn run_search(cwd: &Path, selection: &[(String, PathBuf)], search: &Search) -> Result<ExitCode> {
+pub(crate) fn run_search(
+    cwd: &Path,
+    selection: &[(String, PathBuf)],
+    search: &Search,
+) -> Result<ExitCode> {
     let settings = multi::settings_of(selection, search.env.as_deref())?;
     let mode = match search.mode {
         Some(mode) => mode,

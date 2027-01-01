@@ -36,4 +36,6 @@ Do not put an API key in `basamento.toml`. Name the environment variable that ho
 
 ## After a change
 
+Run `basamento recipe` (or `basamento recipe PATH`) to change the recipe interactively with the same wizard questions, current values preselected, and a preview of what the next `sync` must redo. Without a terminal, `basamento recipe` prints the current recipe in words and changes nothing.
+
 Changing `[chunk]` re-splits the files without parsing them again. Changing `[retrieve]` parses and embeds nothing. A change of `embed.model` makes the next `sync` embed every passage again. `settings.md` lists the cost of each key.

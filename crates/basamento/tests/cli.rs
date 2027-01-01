@@ -102,6 +102,11 @@ fn init_in_a_folder_with_a_collection_changes_nothing() {
     assert_eq!(config, "[chunk]\noverlap_chars = 10\n");
     assert!(!dir.path().join(".basamento").exists());
     assert!(stdout(&output).contains("nothing was changed"));
+    assert!(
+        stdout(&output).contains("basamento recipe"),
+        "stdout: {}",
+        stdout(&output)
+    );
 }
 
 #[test]
@@ -720,4 +725,30 @@ fn force_without_write_is_refused_by_the_parser() {
         "stderr: {}",
         stderr(&output)
     );
+}
+
+#[test]
+fn recipe_without_a_terminal_prints_current_recipe_and_writes_nothing() {
+    let dir = TempDir::new().expect("temp dir");
+    let original = "# keep comment\n[embed]\nmodel = \"intfloat/multilingual-e5-base\"\n\n[retrieve]\nmode = \"words\"\n";
+    fs::write(dir.path().join("basamento.toml"), original).expect("config");
+
+    let output = run(dir.path(), &["recipe"]);
+    assert!(output.status.success(), "stderr: {}", stderr(&output));
+    let text = stdout(&output);
+    assert!(text.contains("Reads"), "stdout: {text}");
+    assert!(
+        text.contains("intfloat/multilingual-e5-base"),
+        "stdout: {text}"
+    );
+    assert!(text.contains("matches words only"), "stdout: {text}");
+    assert_eq!(
+        fs::read_to_string(dir.path().join("basamento.toml")).expect("config"),
+        original
+    );
+
+    let other = TempDir::new().expect("temp dir");
+    let by_path = run(other.path(), &["recipe", &dir.path().display().to_string()]);
+    assert!(by_path.status.success(), "stderr: {}", stderr(&by_path));
+    assert_eq!(stdout(&by_path), text);
 }

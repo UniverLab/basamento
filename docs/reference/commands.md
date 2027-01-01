@@ -23,13 +23,26 @@ basamento init --name papers
 
 Names use 1 to 64 lowercase letters, digits, `-` or `_`, starting with a letter or digit. A name that another folder already has is refused, and the message suggests a free one, such as `papers-2`. Nothing is written in the folder when the name is refused. A folder that is already registered keeps its name: `--name` does not rename it, and `init` says which name it has.
 
-On a terminal, `basamento init` without `--yes` and without `--name` runs the setup wizard instead of writing at once. It asks the recipe questions one per screen, with the recommended option preselected and marked and each option's download cost: which file types to read, whether documents and questions share a language, speed or quality, where the embedding model runs, which model, how searches match, and the second pass. It ends with a summary in words (what is read, which model runs where, what the first sync downloads, how search works, and whether text leaves the machine) and asks to confirm. Nothing is written before the confirm: Esc or Ctrl-C leaves the folder untouched and says `Cancelled; folder untouched.` After writing, it offers to run `basamento sync` now and then to ask a first question and show the passages; declining prints the commands to do it later. A folder that already has a `basamento.toml` keeps today's message, with no wizard. Scripts keep working: pipe the output, or pass `--yes` to write the default settings at once:
+On a terminal, `basamento init` without `--yes` and without `--name` runs the setup wizard instead of writing at once. It asks the recipe questions one per screen, with the recommended option preselected and marked and each option's download cost: which file types to read, whether documents and questions share a language, speed or quality, where the embedding model runs, which model, how searches match, and the second pass. It ends with a summary in words (what is read, which model runs where, what the first sync downloads, how search works, and whether text leaves the machine) and asks to confirm. Nothing is written before the confirm: Esc or Ctrl-C leaves the folder untouched and says `Cancelled; folder untouched.` After writing, it offers to run `basamento sync` now and then to ask a first question and show the passages; declining prints the commands to do it later. A folder that already has a `basamento.toml` keeps today's message, with no wizard, and names `basamento recipe` for changing its recipe. Scripts keep working: pipe the output, or pass `--yes` to write the default settings at once:
 
 ```sh
 basamento init --yes
 ```
 
 `init` also says which model the collection uses and why, in two lines: the embedding model (where it runs, how big its download is, whether it is already on disk, and whether it is the default or set in `basamento.toml`), and the second pass (`off`, or its model). The same two lines come from a new folder and from one that already has a `basamento.toml`. Set `[embed] model` or `[retrieve] rerank` in `basamento.toml` to use another one.
+
+## Change the recipe
+
+```sh
+basamento recipe
+basamento recipe my-notes
+```
+
+`basamento recipe` changes the recipe of an existing collection without editing `basamento.toml` by hand. Give a folder with `basamento recipe PATH` (default: the current folder). It takes no flags.
+
+On a terminal it asks the same wizard questions as `init`, with the current values preselected and labelled `current`. When a current value is not offered by the wizard (for example a hand-written model or a partial `.ragignore`), it is offered as `keep what is there` and left untouched. Before writing, it lists what changes and says whether the next `sync` embeds every passage again, cuts files into passages again, only downloads a missing model, or needs nothing. Re-indexing requires an explicit yes (default no). It writes only after confirmation, preserves comments and unrelated keys, and then offers to run `basamento sync`. When nothing changed, it writes nothing and says so.
+
+Without a terminal, `basamento recipe` prints the current recipe in words and exits `0` without writing.
 
 ## Index the files
 

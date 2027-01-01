@@ -4,6 +4,8 @@
 //!
 //! This module knows nothing about terminals or prompts and never prints.
 
+pub mod current;
+
 use std::fs;
 use std::path::Path;
 
@@ -558,7 +560,7 @@ pub fn write_answers(root: &Path, answers: &Answers) -> Result<Config> {
     Ok(loaded)
 }
 
-fn restore_config(path: &Path, previous: Option<&str>) {
+pub(super) fn restore_config(path: &Path, previous: Option<&str>) {
     match previous {
         Some(text) => {
             let _ = fs::write(path, text);
@@ -621,7 +623,7 @@ fn is_managed_pattern(line: &str) -> bool {
     FileType::ALL.iter().any(|ft| ft.ignore_pattern() == line)
 }
 
-fn update_ragignore(root: &Path, file_types: &[FileType]) -> Result<()> {
+pub(super) fn update_ragignore(root: &Path, file_types: &[FileType]) -> Result<()> {
     let path = root.join(IGNORE_FILE);
     let excluded: Vec<&'static str> = FileType::ALL
         .iter()

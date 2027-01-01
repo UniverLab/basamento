@@ -439,7 +439,7 @@ ael.Component("recipe") {
 }
 
 impl.Bind(ref.component("recipe")) {
-    owns = [impl.glob("crates/basamento-core/src/recipe.rs")]
+    owns = [impl.glob("crates/basamento-core/src/recipe.rs"), impl.glob("crates/basamento-core/src/recipe/**")]
 }
 
 ael.Component("output") {
