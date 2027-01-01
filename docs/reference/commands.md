@@ -373,7 +373,7 @@ The tools never create, forget or reconfigure a collection, and they read only w
 
 `basamento skill` prints a skill for an agent: when to search the collections, how to write a good question, how to cite the passages in an answer, and how to set a collection up and measure which settings answer its questions best. Save the output where your agent reads its skills, for example as a `SKILL.md` file.
 
-After the frontmatter, the skill prints one line that names the version of `basamento` it came from, `Basamento 0.1.0-beta.1`, so that a saved copy can be told apart from the one the program now prints.
+After the frontmatter, the skill prints one line that names the version of `basamento` it came from, `Basamento 0.1.0-beta.2`, so that a saved copy can be told apart from the one the program now prints.
 
 - `--references` also prints the reference files, one after another, each under a `=== references/NAME ===` line: `setup.md` (starting a collection and what needs your consent), `settings.md` (each setting that can be swapped, with what a change costs) and `evaluate.md` (writing the questions, the matrix and reading its table).
 - `--list` prints only the names of the reference files, one per line, and nothing else. It cannot be combined with `--references`.

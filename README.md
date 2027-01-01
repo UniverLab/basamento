@@ -6,7 +6,7 @@
 
 Basamento is a declarative RAG engine. RAG (retrieval-augmented generation) is a search that finds the passages a question needs and hands them to a model to answer from. "Declarative" means that the whole pipeline is described in one file, `basamento.toml`: the PDF reader, the chunking (how the text is cut into passages), the embedding model (the program that turns text into vectors, so that passages with similar meaning can be matched), the store where the index lives, the retrieval (how a question is matched to passages) and an optional second pass that reorders the results. You swap any of these pieces by editing that file. You then measure each recipe, that is, each combination of pieces, with your own questions, and take the winner wherever you need it, from the terminal or from an AI agent.
 
-**Beta.** The current version is 0.1.0-beta.1. Commands and settings can still change before 0.1.0.
+**Beta.** The current version is 0.1.0-beta.2. Commands and settings can still change before 0.1.0.
 
 ## Why I am building it
 
@@ -56,7 +56,7 @@ A recipe is one set of pieces. You list the values to try under `[eval.matrix]` 
    irm https://github.com/UniverLab/basamento/releases/latest/download/install.ps1 | iex
    ```
 
-   With Rust: `cargo install basamento --version 0.1.0-beta.1`. You should see the version when you run `basamento --version`.
+   With Rust: `cargo install basamento --version 0.1.0-beta.2`. You should see the version when you run `basamento --version`.
 
 2. **Start a collection.** Go to a folder of your files and run:
 
