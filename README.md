@@ -65,7 +65,7 @@ A recipe is one set of pieces. You list the values to try under `[eval.matrix]` 
    basamento init
    ```
 
-   On a terminal this runs the setup wizard: it asks the recipe questions one per screen, with the recommended option preselected, then shows a summary in words (what is read, which model runs where, what is downloaded, and whether text leaves the machine) and asks to confirm. Esc or Ctrl-C leaves the folder untouched. After writing, it offers to sync now and to ask a first question. Scripts and existing folders are unchanged: pipe the output, pass `--name`, or pass `--yes` to write the default settings at once (`basamento init --yes`).
+   On a terminal this runs the setup wizard: it asks the recipe questions one per screen, with the recommended option preselected, then shows a summary in words (what is read, which model runs where, what is downloaded, and whether text leaves the machine) and asks to confirm. Esc or Ctrl-C leaves the folder untouched. After writing, it offers to sync now and to ask a first question. Scripts and existing folders are unchanged: pipe the output, pass `--name`, or pass `--yes` to write the default settings at once (`basamento init --yes`). To change the recipe of an existing collection later with the same wizard, run `basamento recipe`.
 
    You should see the name of the collection (the folder's name, unless you pass `--name`) and the next step, `basamento sync`. Two things are written: `basamento.toml`, the settings with their defaults, and a `.basamento/` folder for the index. Two more lines say which model the collection uses and why: the embedding model and the second pass, each with where it runs and whether it is the default or set in `basamento.toml`.
 
