@@ -571,7 +571,7 @@ pub fn rerank_options(goal: Goal) -> Vec<OptionItem> {
         OptionItem {
             id: rerank::MODEL_NAME.to_owned(),
             label: format!(
-                "On ({}) — reorders the best search results",
+                "On ({}) — {SECOND_PASS_NOTE}; reorders the best search results",
                 rerank::MODEL_NAME
             ),
             recommended: goal == Goal::Quality,

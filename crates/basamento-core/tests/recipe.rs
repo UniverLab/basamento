@@ -181,6 +181,23 @@ fn measured_costs_appear_only_where_measured_and_others_say_not_measured() {
         quality_text.contains("memory not measured"),
         "{quality_text}"
     );
+    assert_eq!(
+        quality_text.matches(MEASURED_MACHINE).count(),
+        1,
+        "{quality_text}"
+    );
+    assert_eq!(
+        quality_text.matches(RERANK_TIME).count(),
+        1,
+        "{quality_text}"
+    );
+
+    let default_rendered = format::format_option(default, false);
+    assert_eq!(
+        default_rendered.matches(MEASURED_MACHINE).count(),
+        1,
+        "{default_rendered}"
+    );
 }
 
 #[test]
@@ -197,7 +214,9 @@ fn format_cost_and_format_option_hide_empty_costs_and_name_unmeasured_parts() {
             time: "4 s",
             machine: Some(MEASURED_MACHINE),
         }),
-        Some("1.0 MB; memory not measured · 4 s".to_owned())
+        Some(format!(
+            "1.0 MB; memory not measured · 4 s, measured on a {MEASURED_MACHINE}"
+        ))
     );
     assert_eq!(
         format::format_cost(&Cost {
@@ -206,7 +225,9 @@ fn format_cost_and_format_option_hide_empty_costs_and_name_unmeasured_parts() {
             time: NOT_MEASURED,
             machine: Some(MEASURED_MACHINE),
         }),
-        Some("1 GB · time not measured".to_owned())
+        Some(format!(
+            "1 GB · time not measured, measured on a {MEASURED_MACHINE}"
+        ))
     );
     assert_eq!(
         format::format_cost(&Cost {
@@ -215,7 +236,9 @@ fn format_cost_and_format_option_hide_empty_costs_and_name_unmeasured_parts() {
             time: NOT_MEASURED,
             machine: Some(MEASURED_MACHINE),
         }),
-        Some("memory not measured · time not measured".to_owned())
+        Some(format!(
+            "memory not measured · time not measured, measured on a {MEASURED_MACHINE}"
+        ))
     );
 
     let speed = goal_options()
@@ -316,12 +339,42 @@ fn tradeoff_texts_name_costs_and_point_to_eval_matrix() {
         "{}",
         on.label
     );
-    assert!(!on.label.contains(SECOND_PASS_NOTE), "{}", on.label);
+    assert!(on.label.contains(SECOND_PASS_NOTE), "{}", on.label);
     let rendered = format::format_option(on, false);
+    assert!(rendered.contains(SECOND_PASS_NOTE), "{rendered}");
     assert!(rendered.contains(RERANK_TIME), "{rendered}");
+    assert_eq!(rendered.matches(RERANK_TIME).count(), 1, "{rendered}");
+    let rerank_size = size_text(rerank::MODEL.bytes + rerank::TOKENIZER.bytes);
+    assert!(rendered.contains(&rerank_size), "{rendered}");
     assert!(rendered.contains("memory not measured"), "{rendered}");
     assert_eq!(rendered.matches("MB").count(), 1, "{rendered}");
+    assert_eq!(rendered.matches(MEASURED_MACHINE).count(), 1, "{rendered}");
     assert!(!on.label.contains(".."), "{}", on.label);
+    let quality = goal_options()
+        .into_iter()
+        .find(|g| g.id == "quality")
+        .expect("quality");
+    let quality_rendered = format::format_option(&quality, false);
+    assert!(quality_rendered.contains(RERANK_TIME), "{quality_rendered}");
+    assert_eq!(
+        quality_rendered.matches(RERANK_TIME).count(),
+        1,
+        "{quality_rendered}"
+    );
+    assert!(
+        quality_rendered.contains(&rerank_size),
+        "{quality_rendered}"
+    );
+    assert_eq!(
+        quality_rendered.matches("MB").count(),
+        1,
+        "{quality_rendered}"
+    );
+    assert_eq!(
+        quality_rendered.matches(MEASURED_MACHINE).count(),
+        1,
+        "{quality_rendered}"
+    );
     let off = reranks.iter().find(|r| r.id == rerank::NONE).expect("off");
     assert!(!off.label.contains(SECOND_PASS_NOTE), "{}", off.label);
 

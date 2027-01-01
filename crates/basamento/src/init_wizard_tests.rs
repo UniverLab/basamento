@@ -268,6 +268,19 @@ fn options_place_tags_after_name_before_description() {
 }
 
 #[test]
+fn second_pass_on_names_sentence_and_machine() {
+    use basamento_core::recipe::{MEASURED_MACHINE, SECOND_PASS_NOTE};
+    use basamento_core::rerank;
+    let on = rerank_options(Goal::Quality)
+        .into_iter()
+        .find(|option| option.id == rerank::MODEL_NAME)
+        .expect("on");
+    let shown = display_option_with(&on, false);
+    assert!(shown.contains(SECOND_PASS_NOTE), "{shown}");
+    assert_eq!(shown.matches(MEASURED_MACHINE).count(), 1, "{shown}");
+}
+
+#[test]
 fn initial_cursor_respects_prefer_recommended() {
     let options = vec![
         OptionItem {

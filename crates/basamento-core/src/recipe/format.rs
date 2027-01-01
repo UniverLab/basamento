@@ -13,7 +13,7 @@ use super::{Cost, OptionItem, NOT_MEASURED};
 #[must_use]
 pub fn format_cost(cost: &Cost) -> Option<String> {
     let size = cost.download_bytes.map(size_text);
-    let measured = cost.machine.is_some().then(|| {
+    let measured = cost.machine.map(|machine| {
         let memory = if cost.memory == NOT_MEASURED {
             "memory not measured"
         } else {
@@ -24,7 +24,7 @@ pub fn format_cost(cost: &Cost) -> Option<String> {
         } else {
             cost.time
         };
-        format!("{memory} · {time}")
+        format!("{memory} · {time}, measured on a {machine}")
     });
     match (size, measured) {
         (Some(s), Some(m)) => Some(format!("{s}; {m}")),
