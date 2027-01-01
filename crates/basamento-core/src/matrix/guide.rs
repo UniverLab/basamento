@@ -1,0 +1,429 @@
+//! `eval --guide`: the axes, choices with costs, matrix builder, plain-language summary and
+//! weak-comparison refusal message. Knows nothing about terminals.
+
+use std::collections::BTreeMap;
+
+use toml::Value;
+
+use super::{Outcome, Row, MAX_SLOWDOWN, WEAK_BELOW};
+use crate::config::{self, Config};
+use crate::embed::catalogue;
+use crate::recipe::RERANK_TIME;
+use crate::rerank;
+use crate::status::size_text;
+
+/// A matrix specification: `[eval.matrix]` key mapped to its candidate TOML values.
+pub type Matrix = BTreeMap<String, Vec<Value>>;
+
+/// A setting dimension offered by the guided comparison assistant.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Axis {
+    /// How files are cut into passages (`chunk.strategy`).
+    ChunkStrategy,
+    /// Search mode (`retrieve.mode`).
+    RetrieveMode,
+    /// Second pass reranker (`retrieve.rerank`).
+    RetrieveRerank,
+    /// Embedding model (`embed.model`).
+    EmbedModel,
+}
+
+/// Every axis the guide offers, in the order shown.
+pub const ALL: &[Axis] = &[
+    Axis::ChunkStrategy,
+    Axis::RetrieveMode,
+    Axis::RetrieveRerank,
+    Axis::EmbedModel,
+];
+
+/// One selectable value for an axis, paired with its cost description.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Choice {
+    /// The TOML string value written into `[eval.matrix]`.
+    pub value: String,
+    /// Plain-language label including the value's cost.
+    pub label: String,
+}
+
+/// The `[eval.matrix]` key corresponding to `axis`.
+#[must_use]
+pub fn axis_key(axis: Axis) -> &'static str {
+    match axis {
+        Axis::ChunkStrategy => "chunk.strategy",
+        Axis::RetrieveMode => "retrieve.mode",
+        Axis::RetrieveRerank => "retrieve.rerank",
+        Axis::EmbedModel => "embed.model",
+    }
+}
+
+/// Plain-language label for `axis`, including what changing it costs.
+#[must_use]
+pub fn axis_label(axis: Axis) -> String {
+    match axis {
+        Axis::ChunkStrategy => {
+            "How files are cut (chunk.strategy) — cuts and embeds passages again; no download (except semantic uses the model to cut)"
+                .to_owned()
+        }
+        Axis::RetrieveMode => {
+            "Search mode (retrieve.mode) — no download, no re-embedding".to_owned()
+        }
+        Axis::RetrieveRerank => format!(
+            "Second pass (retrieve.rerank) — no re-embedding; downloads {} on first use; {RERANK_TIME}",
+            size_text(rerank_download_bytes())
+        ),
+        Axis::EmbedModel => {
+            "Embedding model (embed.model) — embeds every passage again; downloads each model not yet on disk"
+                .to_owned()
+        }
+    }
+}
+
+/// The values offered for `axis`, each with its cost note.
+#[must_use]
+pub fn choices(axis: Axis) -> Vec<Choice> {
+    match axis {
+        Axis::ChunkStrategy => config::STRATEGIES
+            .iter()
+            .map(|&name| {
+                let cost = if name == "semantic" {
+                    "cuts and embeds again; embeds sentences to find cuts"
+                } else {
+                    "cuts and embeds again; no download"
+                };
+                Choice {
+                    value: name.to_owned(),
+                    label: format!("{name} — {cost}"),
+                }
+            })
+            .collect(),
+        Axis::RetrieveMode => config::MODES
+            .iter()
+            .map(|&name| {
+                let cost = if name == "words" {
+                    "no download, no re-embedding, skips the embedding model"
+                } else {
+                    "no download, no re-embedding"
+                };
+                Choice {
+                    value: name.to_owned(),
+                    label: format!("{name} — {cost}"),
+                }
+            })
+            .collect(),
+        Axis::RetrieveRerank => vec![
+            Choice {
+                value: rerank::NONE.to_owned(),
+                label: format!("{} — no download, no extra time", rerank::NONE),
+            },
+            Choice {
+                value: rerank::MODEL_NAME.to_owned(),
+                label: format!(
+                    "{} — downloads {}; {RERANK_TIME}",
+                    rerank::MODEL_NAME,
+                    size_text(rerank_download_bytes())
+                ),
+            },
+        ],
+        Axis::EmbedModel => catalogue::CATALOGUE
+            .iter()
+            .map(|entry| {
+                let bytes = entry.model.bytes + entry.tokenizer.bytes;
+                Choice {
+                    value: entry.id.to_owned(),
+                    label: format!(
+                        "{} — downloads {}; embeds every passage again",
+                        entry.id,
+                        size_text(bytes)
+                    ),
+                }
+            })
+            .collect(),
+    }
+}
+
+/// Builds an `[eval.matrix]` map from the chosen axes and values, omitting any empty axis.
+#[must_use]
+pub fn build_matrix(chosen: &[(Axis, Vec<String>)]) -> BTreeMap<String, Vec<Value>> {
+    let mut matrix = BTreeMap::new();
+    for (axis, values) in chosen {
+        if values.is_empty() {
+            continue;
+        }
+        matrix.insert(
+            axis_key(*axis).to_owned(),
+            values.iter().cloned().map(Value::String).collect(),
+        );
+    }
+    matrix
+}
+
+/// Plain-language summary of a matrix outcome against `current`: which recipe won (or that
+/// none did), what `tied` means here, and what changes against the current recipe.
+#[must_use]
+pub fn summarize(outcome: &Outcome, current: &Config) -> String {
+    let mut lines = Vec::new();
+    if outcome.weak {
+        lines.push(format!(
+            "Weak comparison: {} questions (at least {WEAK_BELOW} are needed to trust small differences).",
+            outcome.questions
+        ));
+    }
+    let Some(index) = outcome.winner else {
+        lines.push("No winning combination was chosen.".to_owned());
+        lines.push(tied_explanation(outcome));
+        return lines.join("\n");
+    };
+    let Some(winner) = outcome.rows.get(index) else {
+        lines.push("No winning combination was chosen.".to_owned());
+        lines.push(tied_explanation(outcome));
+        return lines.join("\n");
+    };
+    lines.push(winner_line(outcome, winner));
+    lines.push(tied_explanation(outcome));
+    lines.push(changes_against(winner, current));
+    lines.join("\n")
+}
+
+/// The refusal printed by `eval --guide` when fewer than [`WEAK_BELOW`] questions were run.
+/// Intentionally does not offer `--force`.
+#[must_use]
+pub fn weak_save_refusal(questions: usize) -> String {
+    let missing = WEAK_BELOW.saturating_sub(questions);
+    format!(
+        "Cannot save the winner: {questions} questions, {missing} more needed to reach {WEAK_BELOW}. Add more questions and run again."
+    )
+}
+
+fn rerank_download_bytes() -> u64 {
+    rerank::MODEL.bytes + rerank::TOKENIZER.bytes
+}
+
+fn winner_line(outcome: &Outcome, winner: &Row) -> String {
+    let name = if winner.label.is_empty() {
+        "the current recipe"
+    } else {
+        winner.label.as_str()
+    };
+    let timing = winner
+        .p50_ms
+        .map_or_else(String::new, |ms| format!(", median {ms:.1} ms"));
+    format!(
+        "Winner: {name} (nDCG@{} {:.3}, R@{} {:.3}, MRR {:.3}{timing}).",
+        outcome.k, winner.ndcg, outcome.k, winner.recall, winner.mrr
+    )
+}
+
+fn tied_explanation(outcome: &Outcome) -> String {
+    let tied_count = outcome.rows.iter().filter(|row| row.tied).count();
+    let ratio = format!("{MAX_SLOWDOWN:.0}");
+    let standing = if outcome.rows.is_empty() {
+        "No combinations were measured.".to_owned()
+    } else if tied_count <= 1 {
+        "No other combination tied with the top row.".to_owned()
+    } else {
+        format!("{tied_count} combinations tied with the top row.")
+    };
+    format!(
+        "What `tied` means here: each row is compared with the top row using a 95% paired bootstrap over the questions; `tied` means the confidence interval contains zero, so the difference cannot be told apart reliably. Among tied measured rows (not copies), the winner is the first one whose median query time is at most {ratio}x the fastest tied median. {standing}"
+    )
+}
+
+fn changes_against(winner: &Row, current: &Config) -> String {
+    let mut diffs = Vec::new();
+    for (key, value) in &winner.settings {
+        let new_val = match value {
+            Value::String(text) => text.clone(),
+            other => other.to_string(),
+        };
+        if let Some(old_val) = current_value(current, key) {
+            if old_val != new_val {
+                diffs.push(format!("  {key}: {old_val} -> {new_val}"));
+            }
+        } else {
+            diffs.push(format!("  {key}: {new_val}"));
+        }
+    }
+    if diffs.is_empty() {
+        "Against the current recipe: nothing changes.".to_owned()
+    } else {
+        format!("Changes against the current recipe:\n{}", diffs.join("\n"))
+    }
+}
+
+fn current_value(current: &Config, key: &str) -> Option<String> {
+    match key {
+        "chunk.strategy" => Some(current.chunk.strategy.clone()),
+        "retrieve.mode" => Some(current.retrieve.mode.clone()),
+        "retrieve.rerank" => Some(current.retrieve.rerank.clone()),
+        "embed.model" => Some(current.embed.model.clone()),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn row(label: &str, settings: Vec<(&str, &str)>, tied: bool, p50_ms: Option<f64>) -> Row {
+        Row {
+            settings: settings
+                .into_iter()
+                .map(|(k, v)| (k.to_owned(), Value::String(v.to_owned())))
+                .collect(),
+            label: label.to_owned(),
+            recall: 0.8,
+            mrr: 0.7,
+            ndcg: 0.75,
+            interval: (0.0, 0.0),
+            tied,
+            p50_ms,
+            p95_ms: p50_ms,
+            passages: 10,
+            index_bytes: 1024,
+            same_as: None,
+        }
+    }
+
+    #[test]
+    fn axis_labels_and_choices_cover_costs_and_sources() {
+        assert_eq!(ALL.len(), 4);
+        assert!(axis_label(Axis::ChunkStrategy).contains("embeds"));
+        assert!(axis_label(Axis::RetrieveMode).contains("no re-embedding"));
+        assert!(axis_label(Axis::RetrieveRerank).contains(RERANK_TIME));
+        assert!(axis_label(Axis::EmbedModel).contains("downloads"));
+
+        let strategies: Vec<String> = choices(Axis::ChunkStrategy)
+            .into_iter()
+            .map(|c| c.value)
+            .collect();
+        assert_eq!(strategies, config::STRATEGIES);
+
+        let modes: Vec<String> = choices(Axis::RetrieveMode)
+            .into_iter()
+            .map(|c| c.value)
+            .collect();
+        assert_eq!(modes, config::MODES);
+
+        let reranks = choices(Axis::RetrieveRerank);
+        assert_eq!(reranks.len(), 2);
+        assert_eq!(reranks[0].value, rerank::NONE);
+        assert_eq!(reranks[1].value, rerank::MODEL_NAME);
+        assert!(reranks[1].label.contains(RERANK_TIME));
+        assert!(reranks[1]
+            .label
+            .contains(&size_text(rerank_download_bytes())));
+
+        let models = choices(Axis::EmbedModel);
+        assert_eq!(models.len(), catalogue::CATALOGUE.len());
+        for (choice, entry) in models.iter().zip(catalogue::CATALOGUE) {
+            assert_eq!(choice.value, entry.id);
+            let expected = size_text(entry.model.bytes + entry.tokenizer.bytes);
+            assert!(choice.label.contains(&expected), "{}", choice.label);
+            assert!(choice.label.contains("embeds every passage again"));
+        }
+    }
+
+    #[test]
+    fn build_matrix_omits_empty_axes() {
+        let matrix = build_matrix(&[
+            (
+                Axis::ChunkStrategy,
+                vec!["markdown".to_owned(), "fixed".to_owned()],
+            ),
+            (Axis::RetrieveMode, Vec::new()),
+            (Axis::RetrieveRerank, vec![rerank::NONE.to_owned()]),
+        ]);
+        assert_eq!(matrix.len(), 2);
+        assert!(matrix.contains_key("chunk.strategy"));
+        assert!(!matrix.contains_key("retrieve.mode"));
+        assert!(matrix.contains_key("retrieve.rerank"));
+        assert_eq!(
+            matrix["chunk.strategy"],
+            vec![
+                Value::String("markdown".to_owned()),
+                Value::String("fixed".to_owned())
+            ]
+        );
+    }
+
+    #[test]
+    fn summarize_names_winner_tied_rule_and_changes_vs_current() {
+        let current = Config::default();
+        let outcome = Outcome {
+            k: 5,
+            questions: 30,
+            weak: false,
+            invalid: Vec::new(),
+            rows: vec![
+                row(
+                    "chunk.strategy=fixed retrieve.mode=hybrid",
+                    vec![("chunk.strategy", "fixed"), ("retrieve.mode", "hybrid")],
+                    true,
+                    Some(12.3),
+                ),
+                row(
+                    "chunk.strategy=markdown retrieve.mode=hybrid",
+                    vec![("chunk.strategy", "markdown"), ("retrieve.mode", "hybrid")],
+                    true,
+                    Some(10.0),
+                ),
+            ],
+            winner: Some(0),
+        };
+        let text = summarize(&outcome, &current);
+        assert!(text.contains("Winner: chunk.strategy=fixed"), "{text}");
+        assert!(text.contains("95% paired bootstrap"), "{text}");
+        assert!(text.contains("2x"), "{text}");
+        assert!(text.contains("2 combinations tied"), "{text}");
+        assert!(text.contains("chunk.strategy: markdown -> fixed"), "{text}");
+        assert!(
+            !text.contains("retrieve.mode:"),
+            "unchanged setting omitted: {text}"
+        );
+        assert!(!text.contains("Weak comparison"), "{text}");
+    }
+
+    #[test]
+    fn summarize_handles_no_winner_and_no_changes() {
+        let current = Config::default();
+        let none = Outcome {
+            k: 5,
+            questions: 12,
+            weak: true,
+            invalid: Vec::new(),
+            rows: Vec::new(),
+            winner: None,
+        };
+        let text = summarize(&none, &current);
+        assert!(text.contains("Weak comparison: 12 questions"), "{text}");
+        assert!(text.contains("No winning combination"), "{text}");
+        assert!(text.contains("95% paired bootstrap"), "{text}");
+
+        let same = Outcome {
+            k: 5,
+            questions: 30,
+            weak: false,
+            invalid: Vec::new(),
+            rows: vec![row(
+                "chunk.strategy=markdown",
+                vec![("chunk.strategy", "markdown")],
+                true,
+                Some(5.0),
+            )],
+            winner: Some(0),
+        };
+        let same_text = summarize(&same, &current);
+        assert!(same_text.contains("nothing changes"), "{same_text}");
+    }
+
+    #[test]
+    fn weak_save_refusal_counts_missing_and_never_offers_force() {
+        let text = weak_save_refusal(12);
+        assert!(text.contains("12 questions"), "{text}");
+        assert!(text.contains("18 more needed to reach 30"), "{text}");
+        assert!(
+            !text.to_ascii_lowercase().contains("force"),
+            "must not offer --force: {text}"
+        );
+    }
+}

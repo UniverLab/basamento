@@ -37,6 +37,7 @@ use basamento_core::{
 };
 mod banner;
 mod compare_cmd;
+mod eval_guide;
 mod eval_wizard;
 mod init_wizard;
 mod listing;
@@ -265,6 +266,9 @@ enum Command {
         /// pick from for each one
         #[arg(long, conflicts_with_all = ["failures", "min_recall", "compare", "matrix"])]
         add_questions: bool,
+        /// Pick what to compare interactively, run the matrix and explain the result
+        #[arg(long, conflicts_with_all = ["failures", "json", "min_recall", "matrix", "max_combinations", "write", "force", "compare", "allow_different", "max_drop", "add_questions"])]
+        guide: bool,
     },
     /// Serve the collections to an agent over MCP (standard input and output), or print the
     /// configuration to paste for a client with `--config`
@@ -467,7 +471,11 @@ fn run(command: Command) -> Result<ExitCode> {
             allow_different,
             max_drop,
             add_questions,
+            guide,
         } => {
+            if guide {
+                return eval_guide::cmd_guide(set, k, env.as_deref()).map(|()| ExitCode::SUCCESS);
+            }
             if add_questions {
                 return cmd_add_questions(set).map(|()| ExitCode::SUCCESS);
             }
