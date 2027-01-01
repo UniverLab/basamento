@@ -5,7 +5,7 @@
 use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
 
-use basamento::output::out_line;
+use basamento::output::{self, out_line};
 use basamento_core::eval::QA_FILE;
 use basamento_core::eval_add::EvalPrompts;
 use basamento_core::{Error, Result};
@@ -21,8 +21,11 @@ pub struct InquireEvalPrompts;
 
 impl EvalPrompts for InquireEvalPrompts {
     fn ask_question(&mut self) -> Result<Option<String>> {
-        match inquire::Text::new("Question (an empty answer ends)")
-            .with_help_message(TEXT_HELP)
+        let width = output::terminal_width();
+        let prompt = output::wrap_words("Question (an empty answer ends)", width);
+        let help = output::wrap_words(TEXT_HELP, width);
+        match inquire::Text::new(&prompt)
+            .with_help_message(&help)
             .prompt()
         {
             Ok(answer) => Ok(Some(answer)),
@@ -37,8 +40,11 @@ impl EvalPrompts for InquireEvalPrompts {
     }
 
     fn pick_sources(&mut self, rendered: &str) -> Result<Option<String>> {
-        match inquire::Text::new(rendered)
-            .with_help_message(PICK_HELP)
+        let width = output::terminal_width();
+        let prompt = output::wrap_words(rendered, width);
+        let help = output::wrap_words(PICK_HELP, width);
+        match inquire::Text::new(&prompt)
+            .with_help_message(&help)
             .prompt()
         {
             Ok(answer) => Ok(Some(answer)),
@@ -53,7 +59,7 @@ impl EvalPrompts for InquireEvalPrompts {
     }
 
     fn emit(&mut self, text: &str) -> Result<()> {
-        out_line(text)
+        out_line(output::wrap_words(text, output::terminal_width()))
     }
 }
 

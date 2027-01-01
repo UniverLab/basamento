@@ -4,7 +4,7 @@
 
 use std::path::{Path, PathBuf};
 
-use basamento::output::out_line;
+use basamento::output::{self, out_line};
 use basamento::progress::ProgressPrinter;
 use basamento::prompt::ask;
 use basamento_core::config::{self, Config, CONFIG_FILE};
@@ -78,8 +78,18 @@ pub struct InquireGuidePrompts;
 
 impl GuidePrompts for InquireGuidePrompts {
     fn multi_select(&mut self, prompt: &str, options: &[String]) -> Result<Option<Vec<usize>>> {
-        match inquire::MultiSelect::new(prompt, options.to_vec())
-            .with_help_message(MULTI_SELECT_HELP)
+        let width = output::terminal_width();
+        let wrapped_prompt = output::wrap_words(prompt, width);
+        let wrapped_help = output::wrap_words(MULTI_SELECT_HELP, width);
+        match inquire::MultiSelect::new(&wrapped_prompt, options.to_vec())
+            .with_help_message(&wrapped_help)
+            .with_formatter(&|choices| {
+                choices
+                    .iter()
+                    .map(|choice| recipe::format::option_name(choice.value))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            })
             .raw_prompt()
         {
             Ok(choices) => Ok(Some(choices.into_iter().map(|c| c.index).collect())),
@@ -94,9 +104,12 @@ impl GuidePrompts for InquireGuidePrompts {
     }
 
     fn confirm(&mut self, prompt: &str, default: bool) -> Result<Option<bool>> {
-        match inquire::Confirm::new(prompt)
+        let width = output::terminal_width();
+        let wrapped_prompt = output::wrap_words(prompt, width);
+        let wrapped_help = output::wrap_words(CONFIRM_HELP, width);
+        match inquire::Confirm::new(&wrapped_prompt)
             .with_default(default)
-            .with_help_message(CONFIRM_HELP)
+            .with_help_message(&wrapped_help)
             .prompt()
         {
             Ok(answer) => Ok(Some(answer)),
@@ -111,7 +124,7 @@ impl GuidePrompts for InquireGuidePrompts {
     }
 
     fn emit(&mut self, text: &str) -> Result<()> {
-        out_line(text)
+        out_line(output::wrap_words(text, output::terminal_width()))
     }
 }
 
@@ -249,7 +262,8 @@ pub fn run_guide(
     if !offer_save_winner(ctx.root, &outcome, prompts, effects)? {
         return Ok(());
     }
-    offer_keep_matrix(ctx.root, &matrix, prompts, effects)
+    offer_keep_matrix(ctx.root, &matrix, prompts, effects)?;
+    prompts.emit(recipe::EVAL_HINT)
 }
 
 /// Checks the question count and starts or offers the add-questions assistant.
@@ -293,7 +307,6 @@ fn ensure_questions(
 
 /// Prompts for which axes and values to compare, returning `None` when cancelled or empty.
 fn choose_matrix(prompts: &mut dyn GuidePrompts) -> Result<Option<Matrix>> {
-    prompts.emit(recipe::EVAL_HINT)?;
     let axis_labels: Vec<String> = guide::ALL
         .iter()
         .map(|axis| guide::axis_label(*axis))
@@ -691,31 +704,39 @@ mod tests {
         );
         let effects = FakeEffects::new(30, 30, 30);
         run_guide(&ctx(dir.path(), true), &mut prompts, &effects).expect("runs");
-        assert!(
+        assert_eq!(
             prompts
                 .emitted
                 .iter()
-                .any(|line| line.contains(recipe::EVAL_HINT)),
+                .filter(|line| line.contains(recipe::EVAL_HINT))
+                .count(),
+            1,
+            "{:?}",
+            prompts.emitted
+        );
+        assert_eq!(
+            prompts.emitted.last().map(String::as_str),
+            Some(recipe::EVAL_HINT),
             "{:?}",
             prompts.emitted
         );
         let axes = prompts.multi_options.first().expect("axis options");
         assert!(
             axes.iter()
-                .any(|label| label.contains(&recipe::second_pass_sentence())),
+                .all(|label| !label.contains(recipe::MEASURED_MACHINE)),
             "{axes:?}"
         );
         let values = prompts.multi_options.get(1).expect("value options");
         assert!(
             values
                 .iter()
-                .any(|label| label.contains(recipe::MODEL_TRADEOFF_SMALL)),
+                .any(|label| label.contains(recipe::MODEL_TRADEOFF_SMALL.trim_end_matches('.'))),
             "{values:?}"
         );
         assert!(
             values
                 .iter()
-                .any(|label| label.contains(recipe::MODEL_TRADEOFF_BASE)),
+                .any(|label| label.contains(recipe::MODEL_TRADEOFF_BASE.trim_end_matches('.'))),
             "{values:?}"
         );
         assert!(

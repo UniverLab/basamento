@@ -3,11 +3,12 @@
 
 use std::path::{Path, PathBuf};
 
+use basamento::output;
 use basamento_core::embed::remote::OllamaTags;
 use basamento_core::recipe::{
-    self, Answers, Cost, FileType, Goal, Language, OptionItem, Question, Runtime, QUESTIONS,
+    self, Answers, Cost, FileType, Goal, Language, OptionItem, Question, Runtime, WIZARD_QUESTIONS,
 };
-use basamento_core::{Error, Result};
+use basamento_core::{rerank, Error, Result};
 
 /// Said when nothing is written because the person cancelled or declined.
 pub const CANCELLED: &str = "Cancelled; folder untouched.";
@@ -69,6 +70,22 @@ pub trait WizardPrompts {
     ) -> Result<Option<usize>> {
         self.select_with_default(question, options, current)
     }
+    /// Asks `question` as step `step` of `total`.
+    fn select_step(
+        &mut self,
+        step: usize,
+        total: usize,
+        question: Question,
+        options: &[OptionItem],
+        current: Option<&str>,
+        prefer_recommended: bool,
+    ) -> Result<Option<usize>> {
+        let _ = (step, total);
+        match current {
+            Some(id) => self.select_options(question, options, Some(id), prefer_recommended),
+            None => self.select(question, options),
+        }
+    }
     /// Asks a yes-or-no `prompt`.
     fn confirm(&mut self, prompt: &str) -> Result<Option<bool>>;
     /// Asks a yes-or-no `prompt` with `default` preselected.
@@ -101,7 +118,7 @@ pub struct InquirePrompts;
 
 impl WizardPrompts for InquirePrompts {
     fn select(&mut self, question: Question, options: &[OptionItem]) -> Result<Option<usize>> {
-        select_inquire(question, options, None, false)
+        select_inquire(question.label(), options, None, false)
     }
 
     fn select_with_default(
@@ -110,7 +127,7 @@ impl WizardPrompts for InquirePrompts {
         options: &[OptionItem],
         current: Option<&str>,
     ) -> Result<Option<usize>> {
-        select_inquire(question, options, current, false)
+        select_inquire(question.label(), options, current, false)
     }
 
     fn select_options(
@@ -120,7 +137,20 @@ impl WizardPrompts for InquirePrompts {
         current: Option<&str>,
         prefer_recommended: bool,
     ) -> Result<Option<usize>> {
-        select_inquire(question, options, current, prefer_recommended)
+        select_inquire(question.label(), options, current, prefer_recommended)
+    }
+
+    fn select_step(
+        &mut self,
+        step: usize,
+        total: usize,
+        question: Question,
+        options: &[OptionItem],
+        current: Option<&str>,
+        prefer_recommended: bool,
+    ) -> Result<Option<usize>> {
+        let prompt = format!("{step}/{total} {}", question.label());
+        select_inquire(&prompt, options, current, prefer_recommended)
     }
 
     fn confirm(&mut self, prompt: &str) -> Result<Option<bool>> {
@@ -132,8 +162,11 @@ impl WizardPrompts for InquirePrompts {
     }
 
     fn text(&mut self, prompt: &str) -> Result<Option<String>> {
-        match inquire::Text::new(prompt)
-            .with_help_message(TEXT_HELP)
+        let width = output::terminal_width();
+        let wrapped_prompt = output::wrap_words(prompt, width);
+        let wrapped_help = output::wrap_words(TEXT_HELP, width);
+        match inquire::Text::new(&wrapped_prompt)
+            .with_help_message(&wrapped_help)
             .prompt()
         {
             Ok(answer) => Ok(Some(answer)),
@@ -167,19 +200,32 @@ pub fn initial_cursor(
 }
 
 fn select_inquire(
-    question: Question,
+    prompt: &str,
     options: &[OptionItem],
     current: Option<&str>,
     prefer_recommended: bool,
 ) -> Result<Option<usize>> {
+    let width = output::terminal_width();
+    let wrapped_prompt = output::wrap_words(prompt, width);
+    let wrapped_help = output::wrap_words(SELECT_HELP, width);
     let display: Vec<String> = options
         .iter()
         .map(|option| display_option_with(option, current.is_some_and(|id| option.id == id)))
         .collect();
+    let names: Vec<String> = options
+        .iter()
+        .map(|option| recipe::format::option_name(&option.label).to_owned())
+        .collect();
     let start = initial_cursor(options, current, prefer_recommended);
-    match inquire::Select::new(question.label(), display)
+    match inquire::Select::new(&wrapped_prompt, display)
         .with_starting_cursor(start)
-        .with_help_message(SELECT_HELP)
+        .with_help_message(&wrapped_help)
+        .with_formatter(&|choice| {
+            names
+                .get(choice.index)
+                .cloned()
+                .unwrap_or_else(|| recipe::format::option_name(choice.value).to_owned())
+        })
         .without_filtering()
         .raw_prompt()
     {
@@ -192,9 +238,12 @@ fn select_inquire(
 }
 
 fn confirm_inquire(prompt: &str, default: bool) -> Result<Option<bool>> {
-    match inquire::Confirm::new(prompt)
+    let width = output::terminal_width();
+    let wrapped_prompt = output::wrap_words(prompt, width);
+    let wrapped_help = output::wrap_words(CONFIRM_HELP, width);
+    match inquire::Confirm::new(&wrapped_prompt)
         .with_default(default)
-        .with_help_message(CONFIRM_HELP)
+        .with_help_message(&wrapped_help)
         .prompt()
     {
         Ok(answer) => Ok(Some(answer)),
@@ -257,17 +306,29 @@ fn runtime_id(runtime: Runtime) -> &'static str {
     }
 }
 
+/// Position of the current prompt inside the wizard.
+#[derive(Debug, Clone, Copy)]
+struct StepPos {
+    index: usize,
+    total: usize,
+}
+
 fn ask_select(
     prompts: &mut dyn WizardPrompts,
+    pos: StepPos,
     question: Question,
     options: &[OptionItem],
     current_id: Option<&str>,
     prefer_recommended: bool,
 ) -> Result<Option<String>> {
-    let picked = match current_id {
-        Some(id) => prompts.select_options(question, options, Some(id), prefer_recommended)?,
-        None => prompts.select(question, options)?,
-    };
+    let picked = prompts.select_step(
+        pos.index,
+        pos.total,
+        question,
+        options,
+        current_id,
+        prefer_recommended,
+    )?;
     let Some(index) = picked else {
         return Ok(None);
     };
@@ -293,6 +354,7 @@ pub enum AskOutcome {
 
 fn ask_file_types(
     prompts: &mut dyn WizardPrompts,
+    pos: StepPos,
     answers: &mut Answers,
     current: Option<&Current<'_>>,
 ) -> Result<Option<()>> {
@@ -306,7 +368,15 @@ fn ask_file_types(
             "keep"
         }
     });
-    let Some(id) = ask_select(prompts, Question::FileTypes, &options, current_id, false)? else {
+    let Some(id) = ask_select(
+        prompts,
+        pos,
+        Question::FileTypes,
+        &options,
+        current_id,
+        false,
+    )?
+    else {
         return Ok(None);
     };
     if id != "keep" {
@@ -317,6 +387,7 @@ fn ask_file_types(
 
 fn ask_runtime(
     prompts: &mut dyn WizardPrompts,
+    pos: StepPos,
     answers: &mut Answers,
     current: Option<&mut Current<'_>>,
 ) -> Result<Option<()>> {
@@ -333,7 +404,7 @@ fn ask_runtime(
             None => (Some(runtime_id(cur.answers.runtime)), true),
         },
     };
-    let Some(id) = ask_select(prompts, Question::Runtime, &options, current_id, false)? else {
+    let Some(id) = ask_select(prompts, pos, Question::Runtime, &options, current_id, false)? else {
         return Ok(None);
     };
     if id == "keep" {
@@ -358,6 +429,7 @@ fn ask_runtime(
 
 fn ask_model(
     prompts: &mut dyn WizardPrompts,
+    pos: StepPos,
     tags: &dyn OllamaTags,
     answers: &mut Answers,
     current: Option<&Current<'_>>,
@@ -365,7 +437,7 @@ fn ask_model(
     if let Some(cur) = current.filter(|cur| cur.runtime_kept) {
         let mut options = Vec::new();
         with_current_option(&mut options, "keep", &cur.answers.model);
-        return ask_select(prompts, Question::Model, &options, Some("keep"), false)
+        return ask_select(prompts, pos, Question::Model, &options, Some("keep"), false)
             .map(|picked| picked.map(|_| ()));
     }
     let same_runtime = current.is_some_and(|cur| {
@@ -382,7 +454,15 @@ fn ask_model(
         cur.answers.model.as_str()
     });
     let prefer_rec = same_runtime && current.is_some_and(|cur| answers.goal != cur.answers.goal);
-    let Some(id) = ask_select(prompts, Question::Model, &options, current_id, prefer_rec)? else {
+    let Some(id) = ask_select(
+        prompts,
+        pos,
+        Question::Model,
+        &options,
+        current_id,
+        prefer_rec,
+    )?
+    else {
         return Ok(None);
     };
     answers.model = id;
@@ -391,6 +471,7 @@ fn ask_model(
 
 fn ask_kept_select(
     prompts: &mut dyn WizardPrompts,
+    pos: StepPos,
     question: Question,
     mut options: Vec<OptionItem>,
     current: Option<&str>,
@@ -399,19 +480,27 @@ fn ask_kept_select(
     if let Some(cur) = current {
         with_current_option(&mut options, cur, cur);
     }
-    ask_select(prompts, question, &options, current, prefer_recommended)
+    ask_select(
+        prompts,
+        pos,
+        question,
+        &options,
+        current,
+        prefer_recommended,
+    )
 }
 
 /// Asks one question and records its answer. Returns `None` on cancel.
 fn ask_question(
     prompts: &mut dyn WizardPrompts,
+    pos: StepPos,
     tags: &dyn OllamaTags,
     question: Question,
     answers: &mut Answers,
     mut current: Option<&mut Current<'_>>,
 ) -> Result<Option<()>> {
     match question {
-        Question::FileTypes => ask_file_types(prompts, answers, current.as_deref()),
+        Question::FileTypes => ask_file_types(prompts, pos, answers, current.as_deref()),
         Question::Language => {
             let cur = current.as_deref().map(|c| {
                 if c.answers.language == Language::Different {
@@ -420,7 +509,14 @@ fn ask_question(
                     "same"
                 }
             });
-            let Some(id) = ask_select(prompts, question, &recipe::language_options(), cur, false)?
+            let Some(id) = ask_select(
+                prompts,
+                pos,
+                question,
+                &recipe::language_options(),
+                cur,
+                false,
+            )?
             else {
                 return Ok(None);
             };
@@ -431,31 +527,14 @@ fn ask_question(
             };
             Ok(Some(()))
         }
-        Question::Goal => {
-            let cur = current.as_deref().map(|c| {
-                if c.answers.goal == Goal::Quality {
-                    "quality"
-                } else {
-                    "speed"
-                }
-            });
-            let Some(id) = ask_select(prompts, question, &recipe::goal_options(), cur, false)?
-            else {
-                return Ok(None);
-            };
-            answers.goal = if id == "quality" {
-                Goal::Quality
-            } else {
-                Goal::Speed
-            };
-            Ok(Some(()))
-        }
-        Question::Runtime => ask_runtime(prompts, answers, current.as_deref_mut()),
-        Question::Model => ask_model(prompts, tags, answers, current.as_deref()),
+        Question::Goal => ask_goal(prompts, pos, answers, current.as_deref()),
+        Question::Runtime => ask_runtime(prompts, pos, answers, current.as_deref_mut()),
+        Question::Model => ask_model(prompts, pos, tags, answers, current.as_deref()),
         Question::Mode => {
             let cur = current.as_deref().map(|c| c.answers.mode.as_str());
             let Some(id) = ask_kept_select(
                 prompts,
+                pos,
                 question,
                 recipe::mode_options(answers.language),
                 cur,
@@ -474,6 +553,7 @@ fn ask_question(
                 .is_some_and(|c| answers.goal != c.answers.goal);
             let Some(id) = ask_kept_select(
                 prompts,
+                pos,
                 question,
                 recipe::rerank_options(answers.goal),
                 cur,
@@ -488,6 +568,50 @@ fn ask_question(
     }
 }
 
+fn ask_goal(
+    prompts: &mut dyn WizardPrompts,
+    pos: StepPos,
+    answers: &mut Answers,
+    current: Option<&Current<'_>>,
+) -> Result<Option<()>> {
+    let prev_goal = current.map(|c| c.answers.goal);
+    let cur = prev_goal.map(|g| {
+        if g == Goal::Quality {
+            "quality"
+        } else {
+            "speed"
+        }
+    });
+    let Some(id) = ask_select(
+        prompts,
+        pos,
+        Question::Goal,
+        &recipe::goal_options(),
+        cur,
+        false,
+    )?
+    else {
+        return Ok(None);
+    };
+    let chosen = if id == "quality" {
+        Goal::Quality
+    } else {
+        Goal::Speed
+    };
+    answers.goal = chosen;
+    match (prev_goal, current) {
+        (Some(prev), Some(c)) if prev == chosen => answers.rerank.clone_from(&c.answers.rerank),
+        _ => {
+            answers.rerank = if chosen == Goal::Quality {
+                rerank::MODEL_NAME.to_owned()
+            } else {
+                rerank::NONE.to_owned()
+            };
+        }
+    }
+    Ok(Some(()))
+}
+
 /// Asks every question in order, one per screen, optionally preselecting `current` answers.
 /// `current_provider` carries the raw `embed.provider` behind `current` so a value the
 /// wizard does not offer is kept as `keep what is there`; `None` asks without a current
@@ -495,7 +619,7 @@ fn ask_question(
 pub fn ask_questions_with(
     prompts: &mut dyn WizardPrompts,
     tags: &dyn OllamaTags,
-    effects: &dyn WizardEffects,
+    _effects: &dyn WizardEffects,
     answers: &mut Answers,
     current: Option<&Answers>,
     current_provider: Option<&str>,
@@ -505,24 +629,13 @@ pub fn ask_questions_with(
         provider: current_provider,
         runtime_kept: false,
     });
-    let total = QUESTIONS.len();
-    for (step, question) in QUESTIONS.iter().enumerate() {
-        effects.emit(&format!(
-            "> step {}/{}: {}",
-            step + 1,
+    let total = WIZARD_QUESTIONS.len();
+    for (step, question) in WIZARD_QUESTIONS.iter().enumerate() {
+        let pos = StepPos {
+            index: step + 1,
             total,
-            question.label()
-        ))?;
-        if matches!(
-            question,
-            Question::Model | Question::Mode | Question::Rerank
-        ) {
-            effects.emit(recipe::EVAL_HINT)?;
-        }
-        if *question == Question::Mode && answers.language == Language::Different {
-            effects.emit(recipe::TRY_MEANING_HINT)?;
-        }
-        if ask_question(prompts, tags, *question, answers, state.as_mut())?.is_none() {
+        };
+        if ask_question(prompts, pos, tags, *question, answers, state.as_mut())?.is_none() {
             return Ok(AskOutcome::Cancelled);
         }
     }
@@ -660,7 +773,10 @@ mod tests {
         let shown = display_option_with(&marked, false);
         assert!(shown.contains("(recommended)"), "{shown}");
         assert!(shown.contains("1.0 MB"), "{shown}");
-        assert!(shown.contains("1 GB"), "{shown}");
+        assert!(
+            !shown.contains("1 GB"),
+            "memory belongs in summary: {shown}"
+        );
         assert!(shown.contains("Text leaves this machine."), "{shown}");
         assert!(shown.contains("$API_KEY"), "{shown}");
 

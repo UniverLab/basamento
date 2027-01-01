@@ -18,7 +18,7 @@ use basamento_core::recipe::{
     write_answers, Answers, Cost, FileType, Goal, Language, OptionItem, Question, Redo, Runtime,
     CROSS_LANG_WORDS_WARNING, EVAL_HINT, MEASURED_MACHINE, MODEL_TRADEOFF_BASE,
     MODEL_TRADEOFF_SMALL, NOT_MEASURED, OPENAI_KEY_ENV, OPENAI_MODELS, QUESTIONS, RERANK_TIME,
-    SECOND_PASS_NOTE, TRY_MEANING_HINT,
+    SECOND_PASS_NOTE, TRY_MEANING_HINT, WIZARD_QUESTIONS,
 };
 use basamento_core::rerank;
 use basamento_core::scan::IGNORE_FILE;
@@ -70,6 +70,18 @@ fn questions_are_in_the_specified_order() {
     for question in QUESTIONS {
         assert!(!question.label().is_empty());
     }
+    assert_eq!(
+        WIZARD_QUESTIONS,
+        &[
+            Question::FileTypes,
+            Question::Language,
+            Question::Goal,
+            Question::Runtime,
+            Question::Model,
+            Question::Mode,
+        ]
+    );
+    assert!(!WIZARD_QUESTIONS.contains(&Question::Rerank));
 }
 
 #[test]
@@ -176,28 +188,64 @@ fn measured_costs_appear_only_where_measured_and_others_say_not_measured() {
         quality_text.contains(&size_text(rerank::MODEL.bytes + rerank::TOKENIZER.bytes)),
         "{quality_text}"
     );
-    assert!(quality_text.contains(RERANK_TIME), "{quality_text}");
     assert!(
-        quality_text.contains("memory not measured"),
+        quality_text.contains("adds seconds to every question"),
         "{quality_text}"
     );
-    assert_eq!(
-        quality_text.matches(MEASURED_MACHINE).count(),
-        1,
-        "{quality_text}"
+    assert!(
+        !quality_text.contains(MEASURED_MACHINE),
+        "machine belongs in summary only: {quality_text}"
     );
-    assert_eq!(
-        quality_text.matches(RERANK_TIME).count(),
-        1,
+    assert!(
+        !quality_text.contains("memory not measured"),
         "{quality_text}"
     );
 
     let default_rendered = format::format_option(default, false);
-    assert_eq!(
-        default_rendered.matches(MEASURED_MACHINE).count(),
-        1,
-        "{default_rendered}"
+    assert!(
+        !default_rendered.contains(MEASURED_MACHINE),
+        "machine belongs in summary only: {default_rendered}"
     );
+
+    // Measured memory, time and machine appear once in the summary for what was chosen.
+    let home = TempDir::new().expect("home");
+    let rec_summary = describe_answers(&Answers::recommended(), home.path());
+    assert!(rec_summary.contains("1.8 GB"), "{rec_summary}");
+    assert!(rec_summary.contains("2.2 GB"), "{rec_summary}");
+    assert!(rec_summary.contains("29 minutes"), "{rec_summary}");
+    assert!(rec_summary.contains("259 PDF"), "{rec_summary}");
+    assert!(rec_summary.contains("no second pass"), "{rec_summary}");
+    assert_eq!(
+        rec_summary.matches(MEASURED_MACHINE).count(),
+        1,
+        "{rec_summary}"
+    );
+    assert!(!rec_summary.contains(RERANK_TIME), "{rec_summary}");
+
+    let quality_answers = Answers {
+        goal: Goal::Quality,
+        rerank: rerank::MODEL_NAME.to_owned(),
+        ..Answers::recommended()
+    };
+    let q_summary = describe_answers(&quality_answers, home.path());
+    assert!(q_summary.contains("with the second pass"), "{q_summary}");
+    assert!(q_summary.contains("1.8 GB"), "{q_summary}");
+    assert!(q_summary.contains(RERANK_TIME), "{q_summary}");
+    assert_eq!(q_summary.matches(RERANK_TIME).count(), 1, "{q_summary}");
+    assert_eq!(
+        q_summary.matches(MEASURED_MACHINE).count(),
+        1,
+        "{q_summary}"
+    );
+
+    let unmeasured = Answers {
+        runtime: Runtime::OpenAi,
+        model: "text-embedding-3-small".to_owned(),
+        ..Answers::recommended()
+    };
+    assert!(format::measured_summary(&unmeasured).is_none());
+    let u_summary = describe_answers(&unmeasured, home.path());
+    assert!(!u_summary.contains(MEASURED_MACHINE), "{u_summary}");
 }
 
 #[test]
@@ -279,12 +327,42 @@ fn format_cost_and_format_option_hide_empty_costs_and_name_unmeasured_parts() {
         for option in &options {
             let rendered = format::format_option(option, false);
             assert!(!rendered.contains("no download"), "{rendered}");
+            assert!(!rendered.contains(MEASURED_MACHINE), "{rendered}");
+            assert!(
+                rendered.chars().count() <= 80,
+                "option exceeds 80 cols ({}): {rendered}",
+                rendered.chars().count()
+            );
+            assert!(
+                rendered.matches("MB").count() + rendered.matches("GB").count() <= 1,
+                "size repeated: {rendered}"
+            );
+            let lower = rendered.to_ascii_lowercase();
+            for jargon in [
+                "wider vectors",
+                "shorter inputs",
+                "memory peak",
+                "pdf reader",
+                "dimensions",
+                "token limit",
+                "vector similarity",
+            ] {
+                assert!(!lower.contains(jargon), "jargon '{jargon}' in: {rendered}");
+            }
             let without_named = rendered
                 .replace("memory not measured", "")
                 .replace("time not measured", "");
             assert!(!without_named.contains(NOT_MEASURED), "{rendered}");
         }
     }
+    assert_eq!(
+        format::option_name("Speed (recommended) (current): fast"),
+        "Speed"
+    );
+    assert_eq!(
+        format::option_name("e5-small: Faster to index."),
+        "e5-small"
+    );
 }
 
 #[test]
@@ -301,7 +379,13 @@ fn tradeoff_texts_name_costs_and_point_to_eval_matrix() {
     );
     let small_entry = catalogue::find(MODEL_ID).expect("small entry");
     let small_size = size_text(small_entry.model.bytes + small_entry.tokenizer.bytes);
-    assert!(small.label.contains(&small_size), "{}", small.label);
+    let small_rendered = format::format_option(small, false);
+    assert!(small_rendered.contains(&small_size), "{small_rendered}");
+    assert_eq!(
+        small_rendered.matches(&small_size).count(),
+        1,
+        "{small_rendered}"
+    );
 
     let base_id = "intfloat/multilingual-e5-base";
     let base = models.iter().find(|m| m.id == base_id).expect("base");
@@ -309,7 +393,13 @@ fn tradeoff_texts_name_costs_and_point_to_eval_matrix() {
     assert!(base.label.contains(MODEL_TRADEOFF_BASE), "{}", base.label);
     let base_entry = catalogue::find(base_id).expect("base entry");
     let base_size = size_text(base_entry.model.bytes + base_entry.tokenizer.bytes);
-    assert!(base.label.contains(&base_size), "{}", base.label);
+    let base_rendered = format::format_option(base, false);
+    assert!(base_rendered.contains(&base_size), "{base_rendered}");
+    assert_eq!(
+        base_rendered.matches(&base_size).count(),
+        1,
+        "{base_rendered}"
+    );
     assert_ne!(small_size, base_size);
 
     for other in models
@@ -334,31 +424,21 @@ fn tradeoff_texts_name_costs_and_point_to_eval_matrix() {
         .iter()
         .find(|r| r.id == rerank::MODEL_NAME)
         .expect("on");
-    assert!(
-        on.label.contains("reorders the best search results"),
-        "{}",
-        on.label
-    );
     assert!(on.label.contains(SECOND_PASS_NOTE), "{}", on.label);
     let rendered = format::format_option(on, false);
     assert!(rendered.contains(SECOND_PASS_NOTE), "{rendered}");
-    assert!(rendered.contains(RERANK_TIME), "{rendered}");
-    assert_eq!(rendered.matches(RERANK_TIME).count(), 1, "{rendered}");
     let rerank_size = size_text(rerank::MODEL.bytes + rerank::TOKENIZER.bytes);
     assert!(rendered.contains(&rerank_size), "{rendered}");
-    assert!(rendered.contains("memory not measured"), "{rendered}");
     assert_eq!(rendered.matches("MB").count(), 1, "{rendered}");
-    assert_eq!(rendered.matches(MEASURED_MACHINE).count(), 1, "{rendered}");
+    assert!(!rendered.contains(MEASURED_MACHINE), "{rendered}");
     assert!(!on.label.contains(".."), "{}", on.label);
     let quality = goal_options()
         .into_iter()
         .find(|g| g.id == "quality")
         .expect("quality");
     let quality_rendered = format::format_option(&quality, false);
-    assert!(quality_rendered.contains(RERANK_TIME), "{quality_rendered}");
-    assert_eq!(
-        quality_rendered.matches(RERANK_TIME).count(),
-        1,
+    assert!(
+        quality_rendered.contains("adds seconds to every question"),
         "{quality_rendered}"
     );
     assert!(
@@ -370,14 +450,14 @@ fn tradeoff_texts_name_costs_and_point_to_eval_matrix() {
         1,
         "{quality_rendered}"
     );
-    assert_eq!(
-        quality_rendered.matches(MEASURED_MACHINE).count(),
-        1,
+    assert!(
+        !quality_rendered.contains(MEASURED_MACHINE),
         "{quality_rendered}"
     );
     let off = reranks.iter().find(|r| r.id == rerank::NONE).expect("off");
     assert!(!off.label.contains(SECOND_PASS_NOTE), "{}", off.label);
 
+    assert!(!TRY_MEANING_HINT.contains("eval --matrix"));
     let different = mode_options(Language::Different);
     let hybrid = different.iter().find(|o| o.id == "hybrid").expect("hybrid");
     assert!(hybrid.label.contains(TRY_MEANING_HINT), "{}", hybrid.label);
@@ -393,7 +473,8 @@ fn tradeoff_texts_name_costs_and_point_to_eval_matrix() {
 
     let home = TempDir::new().expect("home");
     let summary = describe_answers(&Answers::recommended(), home.path());
-    assert!(summary.contains(EVAL_HINT), "{summary}");
+    assert_eq!(summary.matches(EVAL_HINT).count(), 1, "{summary}");
+    assert!(summary.ends_with(EVAL_HINT), "{summary}");
 
     let changes_summary = basamento_core::recipe::current::describe_changes(
         &[basamento_core::recipe::current::Change {
@@ -403,7 +484,11 @@ fn tradeoff_texts_name_costs_and_point_to_eval_matrix() {
         }],
         Redo::EmbedAgain,
     );
-    assert!(changes_summary.contains(EVAL_HINT), "{changes_summary}");
+    assert_eq!(
+        changes_summary.matches(EVAL_HINT).count(),
+        1,
+        "{changes_summary}"
+    );
 }
 
 #[test]

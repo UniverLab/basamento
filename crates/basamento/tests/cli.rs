@@ -743,7 +743,7 @@ fn recipe_without_a_terminal_prints_current_recipe_and_writes_nothing() {
     );
     assert!(text.contains("matches words only"), "stdout: {text}");
     assert!(
-        text.contains("compare these options on your own documents"),
+        text.contains(basamento_core::recipe::EVAL_HINT),
         "stdout: {text}"
     );
     assert_eq!(

@@ -41,33 +41,31 @@ pub const RERANK_TIME: &str = "about 4 seconds per question (14 with one thread)
 pub const OPENAI_KEY_ENV: &str = "OPENAI_API_KEY";
 
 /// Warning attached to OpenAI choices.
-pub const OPENAI_WARNING: &str = "Text leaves this machine and is sent to OpenAI.";
+pub const OPENAI_WARNING: &str = "Text leaves this machine.";
 
 /// OpenAI embedding models offered by the recipe wizard.
 pub const OPENAI_MODELS: &[&str] = &["text-embedding-3-small", "text-embedding-3-large"];
 
 /// Warning attached to word-only search when documents and questions use different languages.
-pub const CROSS_LANG_WORDS_WARNING: &str =
-    "Words only misses matches across different languages; use both or meaning instead.";
+pub const CROSS_LANG_WORDS_WARNING: &str = "Misses cross-language matches.";
 
 /// How to decide between the embedding models, the search modes and the second pass:
 /// compare them on your own documents and questions.
-pub const EVAL_HINT: &str = "The way to decide is to compare these options on your own documents and questions with `basamento eval --matrix` (or `eval --guide` on a terminal).";
+pub const EVAL_HINT: &str =
+    "Compare these choices on your own documents and questions with `basamento eval --matrix`.";
 
 /// What the small embedding model trades away against the medium one, in everyday words.
-pub const MODEL_TRADEOFF_SMALL: &str =
-    "The small one: quicker to index, but tends to find fewer of the right passages.";
+pub const MODEL_TRADEOFF_SMALL: &str = "Faster to index; fewer matches.";
 
 /// What the medium embedding model trades away against the small one, in everyday words.
-pub const MODEL_TRADEOFF_BASE: &str =
-    "The medium one: downloads more and is slower to index, but tends to find better matches.";
+pub const MODEL_TRADEOFF_BASE: &str = "Better matches; larger and slower.";
 
 /// What turning the second pass on costs, in everyday words; the measured figure and the
-/// machine come from [`RERANK_TIME`] and [`MEASURED_MACHINE`] at each use site.
+/// machine come from [`RERANK_TIME`] and [`MEASURED_MACHINE`] in summaries.
 pub const SECOND_PASS_NOTE: &str = "The second pass adds seconds to every question";
 
 /// Shown with the search mode choices when documents and questions use different languages.
-pub const TRY_MEANING_HINT: &str = "When documents and questions are in different languages, also try `meaning` and compare it with `basamento eval --matrix`.";
+pub const TRY_MEANING_HINT: &str = "Try meaning too across languages.";
 
 /// Every question a setup wizard asks, in order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -113,6 +111,17 @@ pub const QUESTIONS: &[Question] = &[
     Question::Model,
     Question::Mode,
     Question::Rerank,
+];
+
+/// The questions asked by the interactive `init` and `recipe` wizards; `Goal` decides the
+/// second pass, so `Rerank` is not asked separately.
+pub const WIZARD_QUESTIONS: &[Question] = &[
+    Question::FileTypes,
+    Question::Language,
+    Question::Goal,
+    Question::Runtime,
+    Question::Model,
+    Question::Mode,
 ];
 
 /// Built-in file types that a wizard toggles through `.ragignore`.
@@ -284,7 +293,7 @@ pub fn file_type_options() -> Vec<OptionItem> {
     vec![
         OptionItem {
             id: "all".to_owned(),
-            label: "All supported types (Markdown, plain text and PDF)".to_owned(),
+            label: "All types: Markdown, plain text and PDF.".to_owned(),
             recommended: true,
             cost: Cost::unmeasured(None),
             warning: None,
@@ -292,7 +301,7 @@ pub fn file_type_options() -> Vec<OptionItem> {
         },
         OptionItem {
             id: "markdown".to_owned(),
-            label: FileType::Markdown.label().to_owned(),
+            label: "Markdown: only .md files.".to_owned(),
             recommended: false,
             cost: Cost::unmeasured(None),
             warning: None,
@@ -300,7 +309,7 @@ pub fn file_type_options() -> Vec<OptionItem> {
         },
         OptionItem {
             id: "text".to_owned(),
-            label: FileType::Text.label().to_owned(),
+            label: "Plain text: only .txt files.".to_owned(),
             recommended: false,
             cost: Cost::unmeasured(None),
             warning: None,
@@ -308,7 +317,7 @@ pub fn file_type_options() -> Vec<OptionItem> {
         },
         OptionItem {
             id: "pdf".to_owned(),
-            label: FileType::Pdf.label().to_owned(),
+            label: "PDF: only .pdf files.".to_owned(),
             recommended: false,
             cost: Cost::unmeasured(None),
             warning: None,
@@ -323,7 +332,7 @@ pub fn language_options() -> Vec<OptionItem> {
     vec![
         OptionItem {
             id: "same".to_owned(),
-            label: "Same language for documents and questions".to_owned(),
+            label: "Same language: documents match your questions.".to_owned(),
             recommended: true,
             cost: Cost::unmeasured(None),
             warning: None,
@@ -331,7 +340,7 @@ pub fn language_options() -> Vec<OptionItem> {
         },
         OptionItem {
             id: "different".to_owned(),
-            label: "Different languages for documents and questions".to_owned(),
+            label: "Different languages: mixed docs and questions.".to_owned(),
             recommended: false,
             cost: Cost::unmeasured(None),
             warning: None,
@@ -355,7 +364,7 @@ pub fn goal_options() -> Vec<OptionItem> {
     vec![
         OptionItem {
             id: "speed".to_owned(),
-            label: "Speed: faster sync and queries, default model without second pass".to_owned(),
+            label: "Speed: faster; no second pass.".to_owned(),
             recommended: true,
             cost: Cost::unmeasured(None),
             warning: None,
@@ -363,7 +372,7 @@ pub fn goal_options() -> Vec<OptionItem> {
         },
         OptionItem {
             id: "quality".to_owned(),
-            label: "Quality: turn on the second pass for better result ordering".to_owned(),
+            label: "Quality: adds seconds to every question; better order.".to_owned(),
             recommended: false,
             cost: rerank_cost(),
             warning: None,
@@ -378,7 +387,7 @@ pub fn runtime_options() -> Vec<OptionItem> {
     vec![
         OptionItem {
             id: "onnx".to_owned(),
-            label: "This machine (built-in ONNX Runtime)".to_owned(),
+            label: "This machine: runs locally; nothing leaves.".to_owned(),
             recommended: true,
             cost: Cost::unmeasured(None),
             warning: None,
@@ -386,7 +395,7 @@ pub fn runtime_options() -> Vec<OptionItem> {
         },
         OptionItem {
             id: "ollama".to_owned(),
-            label: "Ollama (local or configured server)".to_owned(),
+            label: "Ollama: uses your local or remote server.".to_owned(),
             recommended: false,
             cost: Cost::unmeasured(None),
             warning: None,
@@ -394,7 +403,7 @@ pub fn runtime_options() -> Vec<OptionItem> {
         },
         OptionItem {
             id: "openai".to_owned(),
-            label: "OpenAI (cloud API; text leaves this machine)".to_owned(),
+            label: "OpenAI: cloud API.".to_owned(),
             recommended: false,
             cost: Cost::unmeasured(None),
             warning: Some(OPENAI_WARNING.to_owned()),
@@ -441,6 +450,17 @@ pub fn second_pass_sentence() -> String {
     format!("{SECOND_PASS_NOTE}: {RERANK_TIME}, measured on a {MEASURED_MACHINE}.")
 }
 
+/// Short display name for a catalogue model id.
+#[must_use]
+pub fn short_model_name(id: &str) -> &str {
+    match id {
+        MODEL_ID => "e5-small",
+        BASE_MODEL_ID => "e5-base",
+        "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2" => "MiniLM-L12-v2",
+        other => other.rsplit('/').next().unwrap_or(other),
+    }
+}
+
 fn onnx_model_options() -> Vec<OptionItem> {
     catalogue::CATALOGUE
         .iter()
@@ -457,21 +477,8 @@ fn onnx_model_options() -> Vec<OptionItem> {
             } else {
                 Cost::unmeasured(Some(bytes))
             };
-            let label = match model_tradeoff(entry.id) {
-                Some(tradeoff) => format!(
-                    "{} ({}) — {} {}",
-                    entry.id,
-                    size_text(bytes),
-                    entry.description,
-                    tradeoff
-                ),
-                None => format!(
-                    "{} ({}) — {}",
-                    entry.id,
-                    size_text(bytes),
-                    entry.description
-                ),
-            };
+            let note = model_tradeoff(entry.id).unwrap_or(entry.description);
+            let label = format!("{}: {note}", short_model_name(entry.id));
             OptionItem {
                 id: entry.id.to_owned(),
                 label,
@@ -493,7 +500,7 @@ fn ollama_model_options(url: &str, tags: &dyn OllamaTags) -> Result<Vec<OptionIt
         .enumerate()
         .map(|(index, model)| OptionItem {
             id: model.name.clone(),
-            label: format!("{} ({})", model.name, size_text(model.size)),
+            label: model.name,
             recommended: index == 0,
             cost: Cost::unmeasured(Some(model.size)),
             warning: remote_warning.clone(),
@@ -508,7 +515,7 @@ fn openai_model_options() -> Vec<OptionItem> {
         .enumerate()
         .map(|(index, name)| OptionItem {
             id: (*name).to_owned(),
-            label: format!("{name} (remote API, no local download)"),
+            label: (*name).to_owned(),
             recommended: index == 0,
             cost: Cost::unmeasured(None),
             warning: Some(OPENAI_WARNING.to_owned()),
@@ -522,16 +529,14 @@ fn openai_model_options() -> Vec<OptionItem> {
 pub fn mode_options(language: Language) -> Vec<OptionItem> {
     let different = language == Language::Different;
     let hybrid_label = if different {
-        format!(
-            "Both words and meaning (recommended across languages; meaning also works well). {TRY_MEANING_HINT}"
-        )
+        format!("Both: words & meaning. {TRY_MEANING_HINT}")
     } else {
-        "Both words and meaning".to_owned()
+        "Both: words and meaning.".to_owned()
     };
     vec![
         OptionItem {
             id: "words".to_owned(),
-            label: "Words only (exact word matching)".to_owned(),
+            label: "Words only: exact matches.".to_owned(),
             recommended: false,
             cost: Cost::unmeasured(None),
             warning: different.then(|| CROSS_LANG_WORDS_WARNING.to_owned()),
@@ -539,7 +544,7 @@ pub fn mode_options(language: Language) -> Vec<OptionItem> {
         },
         OptionItem {
             id: "meaning".to_owned(),
-            label: "Meaning only (vector similarity)".to_owned(),
+            label: "Meaning only: matches similar ideas.".to_owned(),
             recommended: false,
             cost: Cost::unmeasured(None),
             warning: None,
@@ -547,7 +552,7 @@ pub fn mode_options(language: Language) -> Vec<OptionItem> {
         },
         OptionItem {
             id: "hybrid".to_owned(),
-            label: hybrid_label.to_owned(),
+            label: hybrid_label,
             recommended: true,
             cost: Cost::unmeasured(None),
             warning: None,
@@ -562,7 +567,7 @@ pub fn rerank_options(goal: Goal) -> Vec<OptionItem> {
     vec![
         OptionItem {
             id: rerank::NONE.to_owned(),
-            label: "Off (skip the second pass)".to_owned(),
+            label: "Off: skip the second pass.".to_owned(),
             recommended: goal == Goal::Speed,
             cost: Cost::unmeasured(None),
             warning: None,
@@ -570,10 +575,7 @@ pub fn rerank_options(goal: Goal) -> Vec<OptionItem> {
         },
         OptionItem {
             id: rerank::MODEL_NAME.to_owned(),
-            label: format!(
-                "On ({}) — {SECOND_PASS_NOTE}; reorders the best search results",
-                rerank::MODEL_NAME
-            ),
+            label: format!("On: {SECOND_PASS_NOTE}."),
             recommended: goal == Goal::Quality,
             cost: rerank_cost(),
             warning: None,
@@ -917,17 +919,24 @@ fn privacy_text(answers: &Answers) -> String {
 }
 
 /// A plain-words summary of `answers`: what is read, which model runs where, what the first
-/// sync downloads, how search works, whether text leaves this machine, and how to decide
-/// between the options.
+/// sync downloads, how search works, whether text leaves this machine, measured costs for what
+/// was chosen, and how to compare choices.
 #[must_use]
 pub fn describe_answers(answers: &Answers, home: &Path) -> String {
-    format!(
-        "Reads {}.\nEmbedding model {} runs {}.\nDownloads {}.\nSearch {}.\n{}\n{EVAL_HINT}",
-        file_types_text(answers),
-        answers.model,
-        model_where(answers),
-        downloads_text(answers, home),
-        search_text(answers),
-        privacy_text(answers)
-    )
+    let mut lines = vec![
+        format!("Reads {}.", file_types_text(answers)),
+        format!(
+            "Embedding model {} runs {}.",
+            answers.model,
+            model_where(answers)
+        ),
+        format!("Downloads {}.", downloads_text(answers, home)),
+        format!("Search {}.", search_text(answers)),
+        privacy_text(answers),
+    ];
+    if let Some(measured) = format::measured_summary(answers) {
+        lines.push(measured);
+    }
+    lines.push(EVAL_HINT.to_owned());
+    lines.join("\n")
 }

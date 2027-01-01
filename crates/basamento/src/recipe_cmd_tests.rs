@@ -180,17 +180,9 @@ fn scripted_model_change_defaults_confirm_to_no_keeps_comments_and_syncs() {
     let toml = "# collection header\n[embed]\nmodel = \"intfloat/multilingual-e5-small\" # pinned\n\n[retrieve]\nmode = \"hybrid\" # keep me\n";
     fs::write(dir.path().join(CONFIG_FILE), toml).expect("config");
     let cfg = config::load(dir.path()).expect("load");
-    // Keep all=0, same=0, speed=0, onnx=0, pick e5-base (index 1), hybrid=2, rerank off=0.
+    // Keep all=0, same=0, speed=0, onnx=0, pick e5-base (index 1), hybrid=2.
     let mut prompts = ScriptedPrompts::new(
-        vec![
-            Some(0),
-            Some(0),
-            Some(0),
-            Some(0),
-            Some(1),
-            Some(2),
-            Some(0),
-        ],
+        vec![Some(0), Some(0), Some(0), Some(0), Some(1), Some(2)],
         vec![Some(true), Some(true)],
     );
     let effects = FakeEffects::new();
@@ -210,7 +202,7 @@ fn scripted_model_change_defaults_confirm_to_no_keeps_comments_and_syncs() {
     let out = effects.output();
     assert!(out.contains("embeds every passage again"), "{out}");
     assert!(out.contains("model"), "{out}");
-    assert_eq!(out.matches(recipe::EVAL_HINT).count(), 4, "{out}");
+    assert_eq!(out.matches(recipe::EVAL_HINT).count(), 1, "{out}");
     let saved = fs::read_to_string(dir.path().join(CONFIG_FILE)).expect("saved");
     assert!(saved.contains("# collection header"), "{saved}");
     assert!(saved.contains("# pinned"), "{saved}");
@@ -231,15 +223,7 @@ fn scripted_mode_only_change_defaults_confirm_to_yes() {
     let cfg = config::load(dir.path()).expect("load");
     // Change only mode from hybrid (2) to words (0); decline sync.
     let mut prompts = ScriptedPrompts::new(
-        vec![
-            Some(0),
-            Some(0),
-            Some(0),
-            Some(0),
-            Some(0),
-            Some(0),
-            Some(0),
-        ],
+        vec![Some(0), Some(0), Some(0), Some(0), Some(0), Some(0)],
         vec![Some(true), Some(false)],
     );
     let effects = FakeEffects::new();
@@ -273,15 +257,7 @@ fn no_change_does_not_write_and_says_so() {
     fs::write(dir.path().join(CONFIG_FILE), original).expect("config");
     let cfg = config::load(dir.path()).expect("load");
     let mut prompts = ScriptedPrompts::new(
-        vec![
-            Some(0),
-            Some(0),
-            Some(0),
-            Some(0),
-            Some(0),
-            Some(2),
-            Some(0),
-        ],
+        vec![Some(0), Some(0), Some(0), Some(0), Some(0), Some(2)],
         vec![],
     );
     let effects = FakeEffects::new();
@@ -296,7 +272,9 @@ fn no_change_does_not_write_and_says_so() {
     .expect("run_recipe");
     assert_eq!(outcome, RecipeOutcome::Unchanged);
     assert_eq!(effects.writes.get(), 0);
-    assert!(effects.output().contains("No changes"));
+    let out = effects.output();
+    assert!(out.contains("No changes"), "{out}");
+    assert_eq!(out.matches(recipe::EVAL_HINT).count(), 1, "{out}");
     assert_eq!(
         fs::read_to_string(dir.path().join(CONFIG_FILE)).expect("read"),
         original
@@ -327,15 +305,7 @@ fn cancel_on_prompt_or_confirm_writes_nothing() {
     assert!(effects.output().contains("folder untouched"));
 
     let mut decline = ScriptedPrompts::new(
-        vec![
-            Some(0),
-            Some(0),
-            Some(0),
-            Some(0),
-            Some(0),
-            Some(0),
-            Some(0),
-        ],
+        vec![Some(0), Some(0), Some(0), Some(0), Some(0), Some(0)],
         vec![Some(false)],
     );
     let effects = FakeEffects::new();
@@ -376,7 +346,6 @@ fn unknown_model_and_partial_ragignore_offer_keep_what_is_there() {
             Some(0),
             Some(model_index),
             Some(2),
-            Some(0),
         ],
         vec![],
     );
@@ -422,15 +391,7 @@ fn unknown_runtime_offers_keep_what_is_there_and_leaves_it_untouched() {
     cfg.embed.model = "my-model".to_owned();
     // Runtime options gain "keep" at index 3; model offers only "keep" at index 0.
     let mut prompts = ScriptedPrompts::new(
-        vec![
-            Some(0),
-            Some(0),
-            Some(0),
-            Some(3),
-            Some(0),
-            Some(2),
-            Some(0),
-        ],
+        vec![Some(0), Some(0), Some(0), Some(3), Some(0), Some(2)],
         vec![],
     );
     let effects = FakeEffects::new();
@@ -474,15 +435,7 @@ fn unknown_runtime_kept_with_mode_change_does_not_report_reembed() {
     cfg.embed.provider = "my-provider".to_owned();
     cfg.embed.model = "my-model".to_owned();
     let mut prompts = ScriptedPrompts::new(
-        vec![
-            Some(0),
-            Some(0),
-            Some(0),
-            Some(3),
-            Some(0),
-            Some(0),
-            Some(0),
-        ],
+        vec![Some(0), Some(0), Some(0), Some(3), Some(0), Some(0)],
         vec![Some(false)],
     );
     let effects = FakeEffects::new();
@@ -520,15 +473,7 @@ fn replacing_unknown_runtime_with_onnx_writes_provider_and_clears_keys() {
     cfg.embed.dimensions = Some(512);
     // Switch from unknown provider to onnx (index 0); pick default onnx model (index 0).
     let mut prompts = ScriptedPrompts::new(
-        vec![
-            Some(0),
-            Some(0),
-            Some(0),
-            Some(0),
-            Some(0),
-            Some(2),
-            Some(0),
-        ],
+        vec![Some(0), Some(0), Some(0), Some(0), Some(0), Some(2)],
         vec![Some(true), Some(false)],
     );
     let effects = FakeEffects::new();
@@ -563,15 +508,7 @@ fn runtime_change_clears_provider_keys_and_drops_previous_model_default() {
     let cfg = config::load(dir.path()).expect("load");
     // Switch runtime from openai to onnx (index 0); pick default onnx model (index 0).
     let mut prompts = ScriptedPrompts::new(
-        vec![
-            Some(0),
-            Some(0),
-            Some(0),
-            Some(0),
-            Some(0),
-            Some(2),
-            Some(0),
-        ],
+        vec![Some(0), Some(0), Some(0), Some(0), Some(0), Some(2)],
         vec![Some(true), Some(false)],
     );
     let effects = FakeEffects::new();
@@ -657,7 +594,7 @@ fn assert_cursor(
 }
 
 #[test]
-fn goal_change_preselects_recommended_model_and_rerank_keeping_current_badge() {
+fn goal_change_preselects_recommended_model_and_sets_rerank() {
     let dir = TempDir::new().expect("temp dir");
     let home = TempDir::new().expect("home");
     let base_id = "intfloat/multilingual-e5-base";
@@ -670,19 +607,11 @@ fn goal_change_preselects_recommended_model_and_rerank_keeping_current_badge() {
     fs::write(dir.path().join(CONFIG_FILE), toml_speed).expect("config speed");
     let cfg_speed = config::load(dir.path()).expect("load speed");
     let mut prompts = ScriptedPrompts::new(
-        vec![
-            Some(0),
-            Some(0),
-            Some(1),
-            Some(0),
-            Some(0),
-            Some(2),
-            Some(1),
-        ],
-        vec![Some(false)],
+        vec![Some(0), Some(0), Some(1), Some(0), Some(0), Some(2)],
+        vec![Some(true), Some(false)],
     );
     let effects = FakeEffects::new();
-    let _ = run_recipe(
+    let outcome = run_recipe(
         dir.path(),
         &cfg_speed,
         &mut prompts,
@@ -691,8 +620,13 @@ fn goal_change_preselects_recommended_model_and_rerank_keeping_current_badge() {
         &effects,
     )
     .expect("run_recipe speed->quality");
+    let RecipeOutcome::Written(after) = outcome else {
+        panic!("expected written");
+    };
+    assert_eq!(after.rerank, rerank_id);
+    assert_eq!(prompts.seen_selects.len(), 6);
+    assert_cursor(&prompts.seen_selects[2], false, "speed", "speed");
     assert_cursor(&prompts.seen_selects[4], true, base_id, MODEL_ID);
-    assert_cursor(&prompts.seen_selects[6], true, "none", rerank_id);
 
     // Quality -> Speed: current has non-default model and rerank on.
     let toml_quality = format!(
@@ -701,19 +635,11 @@ fn goal_change_preselects_recommended_model_and_rerank_keeping_current_badge() {
     fs::write(dir.path().join(CONFIG_FILE), toml_quality).expect("config quality");
     let cfg_quality = config::load(dir.path()).expect("load quality");
     let mut prompts = ScriptedPrompts::new(
-        vec![
-            Some(0),
-            Some(0),
-            Some(0),
-            Some(0),
-            Some(0),
-            Some(2),
-            Some(0),
-        ],
-        vec![Some(false)],
+        vec![Some(0), Some(0), Some(0), Some(0), Some(0), Some(2)],
+        vec![Some(true), Some(false)],
     );
     let effects = FakeEffects::new();
-    let _ = run_recipe(
+    let outcome = run_recipe(
         dir.path(),
         &cfg_quality,
         &mut prompts,
@@ -722,20 +648,24 @@ fn goal_change_preselects_recommended_model_and_rerank_keeping_current_badge() {
         &effects,
     )
     .expect("run_recipe quality->speed");
+    let RecipeOutcome::Written(after) = outcome else {
+        panic!("expected written");
+    };
+    assert_eq!(after.rerank, "none");
+    assert_eq!(prompts.seen_selects.len(), 6);
+    assert_cursor(&prompts.seen_selects[2], false, "quality", "quality");
     assert_cursor(&prompts.seen_selects[4], true, base_id, MODEL_ID);
-    assert_cursor(&prompts.seen_selects[6], true, rerank_id, "none");
 
-    // Same goal (Quality -> Quality): keeps current choices preselected.
+    // Same goal (Quality -> Quality): keeps current choices preselected and leaves file unchanged.
+    fs::write(
+        dir.path().join(CONFIG_FILE),
+        format!(
+            "[embed]\nmodel = \"{base_id}\"\n[retrieve]\nmode = \"hybrid\"\nrerank = \"{rerank_id}\"\n"
+        ),
+    )
+    .expect("restore quality");
     let mut prompts = ScriptedPrompts::new(
-        vec![
-            Some(0),
-            Some(0),
-            Some(1),
-            Some(0),
-            Some(1),
-            Some(2),
-            Some(1),
-        ],
+        vec![Some(0), Some(0), Some(1), Some(0), Some(1), Some(2)],
         vec![],
     );
     let effects = FakeEffects::new();
@@ -750,5 +680,36 @@ fn goal_change_preselects_recommended_model_and_rerank_keeping_current_badge() {
     .expect("run_recipe quality->quality");
     assert_eq!(outcome, RecipeOutcome::Unchanged);
     assert_cursor(&prompts.seen_selects[4], false, base_id, base_id);
-    assert_cursor(&prompts.seen_selects[6], false, rerank_id, rerank_id);
+}
+
+#[test]
+fn accepting_preselections_with_unknown_rerank_leaves_toml_unchanged() {
+    let dir = TempDir::new().expect("temp dir");
+    let home = TempDir::new().expect("home");
+    let original = "[embed]\nmodel = \"intfloat/multilingual-e5-small\"\n\n[retrieve]\nmode = \"hybrid\"\nrerank = \"custom-reranker\"\n";
+    fs::write(dir.path().join(CONFIG_FILE), original).expect("config");
+    let mut cfg = Config::default();
+    cfg.retrieve.rerank = "custom-reranker".to_owned();
+    // Accept preselection Quality (1) since rerank != "none", keep all other defaults.
+    let mut prompts = ScriptedPrompts::new(
+        vec![Some(0), Some(0), Some(1), Some(0), Some(0), Some(2)],
+        vec![],
+    );
+    let effects = FakeEffects::new();
+    let outcome = run_recipe(
+        dir.path(),
+        &cfg,
+        &mut prompts,
+        &FakeTags,
+        home.path(),
+        &effects,
+    )
+    .expect("run_recipe");
+    assert_eq!(outcome, RecipeOutcome::Unchanged);
+    assert_eq!(effects.writes.get(), 0);
+    assert_cursor(&prompts.seen_selects[2], false, "quality", "quality");
+    assert_eq!(
+        fs::read_to_string(dir.path().join(CONFIG_FILE)).expect("read"),
+        original
+    );
 }

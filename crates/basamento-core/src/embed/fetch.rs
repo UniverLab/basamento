@@ -5,9 +5,9 @@
 //! an interrupted download never leaves a file that later runs would trust.
 
 use std::fs::{self, File};
-use std::io::{self, Read};
+use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use reqwest::header::{AUTHORIZATION, CONTENT_TYPE, RETRY_AFTER};
 use sha2::{Digest, Sha256};
@@ -61,6 +61,21 @@ pub struct ModelFiles {
 pub trait Fetcher {
     /// Writes the body of `url` to `dest`. The error text is shown to the person.
     fn download(&self, url: &str, dest: &Path) -> std::result::Result<(), String>;
+
+    /// Writes the body of `url` to `dest`, reporting `(bytes_done, total_bytes)`.
+    fn download_with_progress(
+        &self,
+        url: &str,
+        dest: &Path,
+        on_progress: &mut dyn FnMut(u64, Option<u64>),
+    ) -> std::result::Result<(), String> {
+        self.download(url, dest)?;
+        if let Ok(meta) = fs::metadata(dest) {
+            let len = meta.len();
+            on_progress(len, Some(len));
+        }
+        Ok(())
+    }
 }
 
 /// The real downloader, over HTTPS.
@@ -68,6 +83,15 @@ pub struct HttpFetcher;
 
 impl Fetcher for HttpFetcher {
     fn download(&self, url: &str, dest: &Path) -> std::result::Result<(), String> {
+        self.download_with_progress(url, dest, &mut |_, _| {})
+    }
+
+    fn download_with_progress(
+        &self,
+        url: &str,
+        dest: &Path,
+        on_progress: &mut dyn FnMut(u64, Option<u64>),
+    ) -> std::result::Result<(), String> {
         let client = reqwest::blocking::Client::builder()
             .timeout(std::time::Duration::from_secs(3600))
             .build()
@@ -77,8 +101,22 @@ impl Fetcher for HttpFetcher {
             .send()
             .and_then(reqwest::blocking::Response::error_for_status)
             .map_err(|err| err.to_string())?;
+        let total = response.content_length();
         let mut file = File::create(dest).map_err(|err| err.to_string())?;
-        io::copy(&mut response, &mut file).map_err(|err| err.to_string())?;
+        let mut buffer = vec![0_u8; 64 * 1024];
+        let mut done: u64 = 0;
+        loop {
+            let read = response.read(&mut buffer).map_err(|err| err.to_string())?;
+            if read == 0 {
+                break;
+            }
+            let chunk = buffer
+                .get(..read)
+                .ok_or_else(|| "read more bytes than the buffer holds".to_owned())?;
+            file.write_all(chunk).map_err(|err| err.to_string())?;
+            done = done.saturating_add(read as u64);
+            on_progress(done, total);
+        }
         Ok(())
     }
 }
@@ -126,12 +164,44 @@ pub fn ensure_file(
     })?;
     let temp = dir.join(format!("{}.download-{}", asset.file, std::process::id()));
     let _guard = RemoveOnDrop::new(temp.clone());
-    fetcher.download(asset.url, &temp).map_err(|reason| Error::Network {
-        message: format!(
-            "could not fetch {} from {} ({reason}). Check the connection and run `basamento sync` again; the index is unchanged.",
-            asset.name, asset.url
-        ),
-    })?;
+    let mut last_pct: Option<u64> = None;
+    let mut last_time: Option<Instant> = None;
+    let mut last_done: u64 = 0;
+    let mut on_progress = |done: u64, resp_total: Option<u64>| {
+        let total = if asset.bytes > 0 {
+            asset.bytes
+        } else {
+            resp_total.filter(|&t| t > 0).unwrap_or(done)
+        };
+        let pct = done
+            .saturating_mul(100)
+            .checked_div(total)
+            .unwrap_or(0)
+            .min(100);
+        let now = Instant::now();
+        let finished = total > 0 && done >= total && last_done < total;
+        let pct_step = last_pct.is_none_or(|prev| pct > prev);
+        let time_step =
+            last_time.is_none_or(|prev| now.duration_since(prev) >= Duration::from_millis(200));
+        if finished || pct_step || time_step {
+            last_pct = Some(pct);
+            last_time = Some(now);
+            last_done = done;
+            progress(Progress::DownloadProgress {
+                name: asset.name,
+                done,
+                total,
+            });
+        }
+    };
+    fetcher
+        .download_with_progress(asset.url, &temp, &mut on_progress)
+        .map_err(|reason| Error::Network {
+            message: format!(
+                "could not fetch {} from {} ({reason}). Check the connection and run `basamento sync` again; the index is unchanged.",
+                asset.name, asset.url
+            ),
+        })?;
     verified(&temp, asset)?;
     fs::rename(&temp, &path).map_err(|source| Error::Io {
         path: path.clone(),

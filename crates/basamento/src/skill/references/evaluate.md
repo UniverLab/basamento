@@ -86,7 +86,7 @@ Then confirm the choice on the holdout: `basamento eval --set eval/holdout.jsonl
 On a terminal, `basamento eval --guide` lets the user pick what to compare without writing `[eval.matrix]` by hand:
 
 - It counts the questions first (with none it starts the add-questions assistant; with fewer than 30 it warns that the comparison will be weak and offers to add more).
-- It asks which axes and values to compare (how files are cut, search mode, second pass, embedding model), each with its cost, shows the combination count, and keeps the limit of 64. The embedding model values say the medium model downloads more and is slower to index but tends to find better matches, the second pass value says it adds seconds to every question, and the search mode values suggest also trying `meaning` across languages.
-- It runs the same measurement as `eval --matrix`, prints the same table, and adds a plain summary naming the winner, explaining `tied`, and listing what changes against the current recipe.
-- Under 30 questions it refuses to save the winner and does not offer `--force`. Afterwards it offers to keep `[eval.matrix]` in `basamento.toml` (default no).
+- It asks which axes and values to compare (how files are cut, search mode, second pass, embedding model) with short plain descriptions and download sizes where applicable (no technical jargon or measuring machine in option lists), echoes only the chosen names, wraps text between words to the terminal width, shows the combination count, and keeps the limit of 64.
+- It runs the same measurement as `eval --matrix`, prints the same table, and adds a plain summary naming the winner, explaining `tied`, listing what changes against the current recipe, and noting the measured second-pass time and machine once when the winner uses the second pass.
+- Under 30 questions it refuses to save the winner and does not offer `--force`. Afterwards it offers to keep `[eval.matrix]` in `basamento.toml` (default no) and prints the `eval --matrix` comparison hint once at the end.
 - Without a terminal it stops and names `eval --matrix`; agents should use `[eval.matrix]` and `basamento eval --matrix`.

@@ -7,7 +7,7 @@
 use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
 
-use basamento::output::out_line;
+use basamento::output::{self, out_line};
 use basamento_core::config::Config;
 use basamento_core::embed::remote::OllamaTags;
 use basamento_core::recipe::{self, Answers};
@@ -104,6 +104,7 @@ pub fn run_recipe(
     let diff = recipe::current::changes_with_provider(&before, &after, replaced_provider);
     if diff.is_empty() {
         effects.emit("No changes; basamento.toml was not changed.")?;
+        effects.emit(recipe::EVAL_HINT)?;
         return Ok(RecipeOutcome::Unchanged);
     }
     let mut next_config = recipe::apply_answers(current_config, &after);
@@ -150,7 +151,7 @@ pub struct LiveEffects;
 
 impl WizardEffects for LiveEffects {
     fn emit(&self, text: &str) -> Result<()> {
-        out_line(text)
+        out_line(output::wrap_words(text, output::terminal_width()))
     }
 
     fn write_new(

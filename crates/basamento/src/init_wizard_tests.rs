@@ -5,8 +5,7 @@ use std::fs;
 
 use basamento_core::embed::remote::OllamaModel;
 use basamento_core::recipe::{
-    file_type_options, goal_options, language_options, mode_options, model_options, rerank_options,
-    runtime_options,
+    file_type_options, goal_options, language_options, mode_options, model_options, runtime_options,
 };
 use tempfile::TempDir;
 
@@ -109,7 +108,7 @@ fn fake_effects() -> FakeEffects {
     }
 }
 
-/// The recommended index of each question in order, for the on-device recipe.
+/// The recommended index of each wizard question in order, for the on-device recipe.
 fn recommended_picks() -> Vec<usize> {
     let tags = FakeTags;
     [
@@ -119,7 +118,6 @@ fn recommended_picks() -> Vec<usize> {
         runtime_options(),
         model_options(Runtime::Onnx, Goal::Speed, None, &tags).expect("models"),
         mode_options(Language::Same),
-        rerank_options(Goal::Speed),
     ]
     .iter()
     .map(|options| {
@@ -165,11 +163,37 @@ fn each_question_recommended_default() {
     assert_eq!(written.answers, Answers::recommended());
     assert_eq!(
         prompts.asked,
-        QUESTIONS
+        WIZARD_QUESTIONS
             .iter()
             .map(|question| question.label().to_owned())
             .collect::<Vec<_>>()
     );
+    assert_eq!(prompts.asked.len(), 6);
+    assert!(!prompts.asked.contains(&Question::Rerank.label().to_owned()));
+    let emitted = effects.emitted.borrow().join("\n");
+    assert!(
+        !emitted.contains("> step"),
+        "step counter belongs in prompt: {emitted}"
+    );
+}
+
+#[test]
+fn quality_goal_enables_second_pass_and_summary_reports_it() {
+    let dir = TempDir::new().expect("temp dir");
+    let mut picks = recommended_picks();
+    picks[2] = 1; // Quality
+    let picks: Vec<Option<usize>> = picks.into_iter().map(Some).collect();
+    let mut prompts = scripted(picks, vec![Some(true), Some(false), Some(false)], vec![]);
+    let effects = fake_effects();
+    let outcome = run_test_wizard(&dir, &mut prompts, &effects).expect("wizard");
+    let WizardOutcome::Written(written) = outcome else {
+        panic!("wizard wrote nothing");
+    };
+    assert_eq!(written.answers.goal, Goal::Quality);
+    assert_eq!(written.answers.rerank, rerank::MODEL_NAME);
+    let emitted = effects.emitted.borrow().join("\n");
+    assert!(emitted.contains("with the second pass"), "{emitted}");
+    assert_eq!(emitted.matches(recipe::EVAL_HINT).count(), 1, "{emitted}");
 }
 
 #[test]
@@ -204,14 +228,14 @@ fn summary_privacy_lines() {
 }
 
 #[test]
-fn wizard_points_to_eval_matrix_and_suggests_meaning_across_languages() {
+fn wizard_points_to_eval_matrix_once_and_does_not_repeat_try_meaning_hint() {
     let dir = TempDir::new().expect("temp dir");
     let picks: Vec<Option<usize>> = recommended_picks().into_iter().map(Some).collect();
     let mut prompts = scripted(picks, vec![Some(true), Some(false), Some(false)], vec![]);
     let effects = fake_effects();
     run_test_wizard(&dir, &mut prompts, &effects).expect("wizard");
     let emitted = effects.emitted.borrow().join("\n");
-    assert_eq!(emitted.matches(recipe::EVAL_HINT).count(), 4, "{emitted}");
+    assert_eq!(emitted.matches(recipe::EVAL_HINT).count(), 1, "{emitted}");
     assert!(!emitted.contains(recipe::TRY_MEANING_HINT), "{emitted}");
 
     let dir = TempDir::new().expect("temp dir");
@@ -226,8 +250,16 @@ fn wizard_points_to_eval_matrix_and_suggests_meaning_across_languages() {
     };
     assert_eq!(written.answers.language, Language::Different);
     let emitted = effects.emitted.borrow().join("\n");
-    assert_eq!(emitted.matches(recipe::EVAL_HINT).count(), 4, "{emitted}");
-    assert!(emitted.contains(recipe::TRY_MEANING_HINT), "{emitted}");
+    assert_eq!(emitted.matches(recipe::EVAL_HINT).count(), 1, "{emitted}");
+    assert!(
+        !emitted.contains(recipe::TRY_MEANING_HINT),
+        "hint stays in hybrid option only: {emitted}"
+    );
+    let hybrid = mode_options(Language::Different)
+        .into_iter()
+        .find(|o| o.id == "hybrid")
+        .expect("hybrid");
+    assert!(hybrid.label.contains(recipe::TRY_MEANING_HINT));
 }
 
 #[test]
@@ -268,16 +300,25 @@ fn options_place_tags_after_name_before_description() {
 }
 
 #[test]
-fn second_pass_on_names_sentence_and_machine() {
-    use basamento_core::recipe::{MEASURED_MACHINE, SECOND_PASS_NOTE};
-    use basamento_core::rerank;
-    let on = rerank_options(Goal::Quality)
+fn summary_names_measured_machine_once_when_second_pass_is_on() {
+    use basamento_core::recipe::{MEASURED_MACHINE, RERANK_TIME};
+    let home = TempDir::new().expect("home");
+    let quality = goal_options()
         .into_iter()
-        .find(|option| option.id == rerank::MODEL_NAME)
-        .expect("on");
-    let shown = display_option_with(&on, false);
-    assert!(shown.contains(SECOND_PASS_NOTE), "{shown}");
-    assert_eq!(shown.matches(MEASURED_MACHINE).count(), 1, "{shown}");
+        .find(|option| option.id == "quality")
+        .expect("quality");
+    let shown = display_option_with(&quality, false);
+    assert!(shown.contains("adds seconds to every question"), "{shown}");
+    assert!(!shown.contains(MEASURED_MACHINE), "{shown}");
+
+    let answers = Answers {
+        goal: Goal::Quality,
+        rerank: rerank::MODEL_NAME.to_owned(),
+        ..Answers::recommended()
+    };
+    let summary = recipe::describe_answers(&answers, home.path());
+    assert!(summary.contains(RERANK_TIME), "{summary}");
+    assert_eq!(summary.matches(MEASURED_MACHINE).count(), 1, "{summary}");
 }
 
 #[test]

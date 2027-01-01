@@ -89,6 +89,15 @@ pub enum Progress {
         /// Size in bytes.
         bytes: u64,
     },
+    /// Bytes downloaded so far for an asset, out of the total size in bytes.
+    DownloadProgress {
+        /// Upstream file name, matching [`Progress::Download`].
+        name: &'static str,
+        /// Bytes written so far.
+        done: u64,
+        /// Total expected bytes.
+        total: u64,
+    },
     /// Passages embedded so far, out of the total, with an estimate of the time left.
     Embed {
         /// Passages done so far.
