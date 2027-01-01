@@ -202,6 +202,19 @@ fn scripted_model_change_defaults_confirm_to_no_keeps_comments_and_syncs() {
     let out = effects.output();
     assert!(out.contains("embeds every passage again"), "{out}");
     assert!(out.contains("model"), "{out}");
+    // The wizard prints the short model lines once after the write, so the sync it
+    // offers can skip its own copy.
+    assert_eq!(out.matches("I embed with ").count(), 1, "{out}");
+    assert!(
+        out.contains("I embed with intfloat/multilingual-e5-base"),
+        "{out}"
+    );
+    assert!(out.contains("this machine"), "{out}");
+    assert!(out.contains("1.0 GB"), "{out}");
+    assert!(out.contains("[embed] model"), "{out}");
+    assert!(out.contains("My second pass"), "{out}");
+    assert!(!out.contains("dimensions"), "{out}");
+    assert!(!out.contains("tokens"), "{out}");
     assert_eq!(out.matches(recipe::EVAL_HINT).count(), 1, "{out}");
     let saved = fs::read_to_string(dir.path().join(CONFIG_FILE)).expect("saved");
     assert!(saved.contains("# collection header"), "{saved}");

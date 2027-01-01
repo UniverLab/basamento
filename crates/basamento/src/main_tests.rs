@@ -128,3 +128,60 @@ fn summary_lists_skips_with_a_plural_count() {
     };
     assert!(sync_summary(&report, ".basamento/index.db").ends_with("Skipped 1 file: a.md (empty)."));
 }
+
+#[test]
+fn sync_skips_its_model_lines_inside_the_wizard_only() {
+    assert!(sync_prints_model_lines());
+    basamento::output::with_wizard_wrap(|| {
+        assert!(!sync_prints_model_lines());
+    });
+    assert!(sync_prints_model_lines());
+}
+
+#[test]
+fn wizard_context_wraps_a_long_sync_summary_between_words() {
+    let report = SyncReport {
+        files_read: 12,
+        passages: 40,
+        embedded: 30,
+        changed: 9,
+        added: 3,
+        removed: 1,
+        skipped: vec![
+            (
+                "a-long-filename-that-keeps-going.md".to_owned(),
+                "empty".to_owned(),
+            ),
+            (
+                "another-long-filename-that-keeps-going.md".to_owned(),
+                "unsupported type".to_owned(),
+            ),
+            (
+                "yet-another-long-filename-that-keeps-going.md".to_owned(),
+                "empty".to_owned(),
+            ),
+            (
+                "one-more-long-filename-that-keeps-going.md".to_owned(),
+                "too large".to_owned(),
+            ),
+        ],
+        rebuilt: false,
+        damaged: 0,
+    };
+    let summary = sync_summary(&report, ".basamento/index.db");
+    assert_eq!(summary.lines().count(), 1, "{summary}");
+    basamento::output::with_wizard_wrap(|| {
+        let width = basamento::output::terminal_width();
+        let wrapped = basamento::output::wrap_for_wizard(&summary);
+        assert!(wrapped.lines().count() > 1, "{wrapped}");
+        for line in wrapped.lines() {
+            assert!(
+                line.chars().count() <= width,
+                "summary line exceeds {width}: {line}"
+            );
+        }
+        let rejoined: Vec<&str> = wrapped.split_whitespace().collect();
+        let original: Vec<&str> = summary.split_whitespace().collect();
+        assert_eq!(rejoined, original, "a word was split");
+    });
+}

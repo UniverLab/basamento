@@ -21,7 +21,9 @@ use std::time::SystemTime;
 
 use basamento::mcp::config::{config_text, Client};
 use basamento::mcp::{serve_stdio, CachedLoader};
-use basamento::output::{err, err_line, is_stdout_error, out, out_line, stdout_exit};
+use basamento::output::{
+    err, err_line, is_stdout_error, out, out_line, stdout_exit, wizard_wrap, wrap_for_wizard,
+};
 use basamento::progress::ProgressPrinter;
 use basamento::prompt::ask;
 use basamento_core::canopy;
@@ -589,6 +591,12 @@ fn cmd_sync(
     )
 }
 
+/// Whether `run_sync` prints the model lines: everywhere except inside the wizard, which
+/// already printed the short ones once after the confirm.
+fn sync_prints_model_lines() -> bool {
+    !wizard_wrap()
+}
+
 /// Syncs the collection at `root`: the same pipeline `cmd_sync` runs, so the wizard's offer
 /// to sync now behaves exactly like the command.
 pub(crate) fn run_sync(
@@ -600,12 +608,16 @@ pub(crate) fn run_sync(
     allow_empty: bool,
 ) -> Result<()> {
     check_env([root], env)?;
-    let models = basamento_core::config::load_env(root, env)
-        .ok()
-        .as_ref()
-        .and_then(|config| model_lines::for_config(root, config));
-    if let Some(lines) = models {
-        err(lines);
+    // In the wizard the short model lines were already printed once after the confirm, so
+    // the sync it starts skips them; everywhere else they print as before.
+    if sync_prints_model_lines() {
+        let models = basamento_core::config::load_env(root, env)
+            .ok()
+            .as_ref()
+            .and_then(|config| model_lines::for_config(root, config));
+        if let Some(lines) = models {
+            err(lines);
+        }
     }
     if dry_run {
         let preview = basamento_core::preview::preview(root, env)?;
@@ -618,7 +630,10 @@ pub(crate) fn run_sync(
     }
     let mut registry = load_registry()?;
     if let Some(name) = collections::ensure_registered(root, &mut registry)? {
-        err_line(format_args!("Registered {} as {name}.", root.display()));
+        err_line(wrap_for_wizard(&format!(
+            "Registered {} as {name}.",
+            root.display()
+        )));
     }
     let mut progress = ProgressPrinter::default();
     let config = basamento_core::config::load_env(root, env)?;
@@ -634,10 +649,12 @@ pub(crate) fn run_sync(
         },
     )?;
     if report.rebuilt {
-        out_line("The index was made by an older version and could not be upgraded, so it was rebuilt from the folder.")?;
+        out_line(wrap_for_wizard(
+            "The index was made by an older version and could not be upgraded, so it was rebuilt from the folder.",
+        ))?;
     }
     let store = basamento_core::pipeline::open_collection_store(root, env)?;
-    out_line(sync_summary(&report, &store.location()))
+    out_line(wrap_for_wizard(&sync_summary(&report, &store.location())))
 }
 
 fn cmd_cache(action: Option<CacheAction>) -> Result<()> {
@@ -797,10 +814,10 @@ pub(crate) fn run_search(
         print_freshness(if many { name } else { "" }, fresh);
     }
     for problem in &answer.problems {
-        err_line(format_args!(
+        err_line(wrap_for_wizard(&format!(
             "basamento: {}: {}",
             problem.collection, problem.message
-        ));
+        )));
     }
     // Exit 1 only when every selected collection failed.
     let failed = answer.problems.len() == selection.len();
@@ -819,7 +836,9 @@ pub(crate) fn run_search(
         )?;
     }
     for (collection, field) in &answer.missing_fields {
-        err_line(format_args!("basamento: {collection}: no document has the field `{field}`, so no passage matches it"));
+        err_line(wrap_for_wizard(&format!(
+            "basamento: {collection}: no document has the field `{field}`, so no passage matches it"
+        )));
     }
     Ok(if failed {
         ExitCode::from(1)

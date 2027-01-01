@@ -7,7 +7,7 @@
 use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
 
-use basamento::output::{self, out_line};
+use basamento::output::{self, out_line, with_wizard_wrap};
 use basamento_core::config::Config;
 use basamento_core::embed::remote::OllamaTags;
 use basamento_core::recipe::{self, Answers};
@@ -126,8 +126,15 @@ pub fn run_recipe(
             return Ok(RecipeOutcome::Cancelled);
         }
     }
-    let _config = effects.write_changes(root, &before, &after, replaced_provider)?;
+    let config = effects.write_changes(root, &before, &after, replaced_provider)?;
     effects.emit(&format!("Updated basamento.toml in {}.", root.display()))?;
+    // The short model lines: the wizard prints them once here, and the sync it offers
+    // skips its own copy (see `with_wizard_wrap`).
+    {
+        let described = basamento_core::model_info::describe(root, &config, home);
+        let short = basamento_core::model_info::render_short(&described.model, &described.rerank);
+        effects.emit(short.trim_end())?;
+    }
     offer_sync(prompts, effects, root)?;
     Ok(RecipeOutcome::Written(Box::new(after)))
 }
@@ -164,7 +171,9 @@ impl WizardEffects for LiveEffects {
         let (outcome, name, newly) = collections::init_collection(root, name, &mut registry)?;
         let (InitOutcome::Created { root } | InitOutcome::AlreadyExists { root }) = outcome;
         let config = recipe::write_answers(&root, answers)?;
-        let models = model_lines::for_config(&root, &config).unwrap_or_default();
+        // The short lines: the wizard prints them once after the confirm, and the sync
+        // it offers skips its own copy (see `with_wizard_wrap`).
+        let models = model_lines::for_config_short(&root, &config).unwrap_or_default();
         Ok(WizardWritten {
             root,
             name,
@@ -175,7 +184,9 @@ impl WizardEffects for LiveEffects {
     }
 
     fn sync_now(&self, written: &WizardWritten) -> Result<()> {
-        crate::run_sync(&written.root, None, false, false, false, false)
+        // Wizard context: sync prose wraps to the terminal and skips the model lines the
+        // wizard already printed once; a sync outside the wizard prints as before.
+        with_wizard_wrap(|| crate::run_sync(&written.root, None, false, false, false, false))
     }
 
     fn ask_once(&self, written: &WizardWritten, question: &str) -> Result<()> {
@@ -193,7 +204,9 @@ impl WizardEffects for LiveEffects {
             by_document: false,
         };
         let selection = vec![(written.name.clone(), written.root.clone())];
-        crate::run_search(&written.root, &selection, &search).map(|_| ())
+        // Wizard context: the answer wraps to the terminal; a query outside the wizard
+        // prints as before.
+        with_wizard_wrap(|| crate::run_search(&written.root, &selection, &search)).map(|_| ())
     }
 }
 
@@ -209,7 +222,9 @@ impl RecipeEffects for LiveEffects {
     }
 
     fn sync_root(&self, root: &Path) -> Result<()> {
-        crate::run_sync(root, None, false, false, false, false)
+        // Wizard context: sync prose wraps to the terminal, and it skips the model lines
+        // the recipe already printed once above; a sync outside the wizard prints as before.
+        with_wizard_wrap(|| crate::run_sync(root, None, false, false, false, false))
     }
 }
 

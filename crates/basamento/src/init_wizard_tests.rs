@@ -80,11 +80,13 @@ impl WizardEffects for FakeEffects {
             path: index.join(".gitignore"),
             source,
         })?;
+        let described = basamento_core::model_info::describe(root, &config, root);
+        let models = basamento_core::model_info::render_short(&described.model, &described.rerank);
         Ok(WizardWritten {
             root: root.to_path_buf(),
             name: name.unwrap_or("test").to_owned(),
             newly: true,
-            models: format!("model {}", config.embed.model),
+            models,
             answers: answers.clone(),
         })
     }
@@ -194,6 +196,36 @@ fn quality_goal_enables_second_pass_and_summary_reports_it() {
     let emitted = effects.emitted.borrow().join("\n");
     assert!(emitted.contains("with the second pass"), "{emitted}");
     assert_eq!(emitted.matches(recipe::EVAL_HINT).count(), 1, "{emitted}");
+}
+
+#[test]
+fn one_download_shows_the_same_size_figure_in_options_and_summary() {
+    use basamento_core::embed::MODEL_ID;
+    use basamento_core::status::size_text;
+    let home = TempDir::new().expect("home");
+    let options =
+        model_options(Runtime::Onnx, Goal::Speed, None, &FakeTags).expect("model options");
+    let small = options
+        .iter()
+        .find(|option| option.id == MODEL_ID)
+        .expect("default model option");
+    let bytes = small
+        .cost
+        .download_bytes
+        .expect("the default model downloads");
+    assert_eq!(bytes, 470_268_510 + 17_082_730);
+    assert_eq!(size_text(bytes), "464.7 MB");
+    let shown = display_option_with(small, false);
+    assert_eq!(shown.matches("464.7 MB").count(), 1, "{shown}");
+    let summary = recipe::describe_answers(&Answers::recommended(), home.path());
+    let downloads = summary
+        .lines()
+        .find(|line| line.starts_with("Downloads"))
+        .expect("downloads line");
+    assert!(
+        downloads.contains("464.7 MB") && !downloads.contains("470 MB"),
+        "{downloads}"
+    );
 }
 
 #[test]
@@ -400,6 +432,43 @@ fn assert_cancelled(dir: &TempDir, effects: &FakeEffects) {
     assert!(!dir.path().join(".basamento").exists());
     let emitted = effects.emitted.borrow().join("\n");
     assert!(emitted.contains("folder untouched"), "{emitted}");
+}
+
+#[test]
+fn wizard_prints_the_model_lines_once_across_write_sync_and_question() {
+    let dir = TempDir::new().expect("temp dir");
+    let picks: Vec<Option<usize>> = recommended_picks().into_iter().map(Some).collect();
+    let mut prompts = scripted(
+        picks,
+        vec![Some(true), Some(true), Some(true)],
+        vec![Some("how often to check?".to_owned())],
+    );
+    let effects = fake_effects();
+    let outcome = run_test_wizard(&dir, &mut prompts, &effects).expect("wizard");
+    let WizardOutcome::Written(written) = outcome else {
+        panic!("wizard wrote nothing");
+    };
+    assert_eq!(effects.syncs.get(), 1);
+    assert_eq!(effects.questions.borrow().len(), 1);
+    let emitted = effects.emitted.borrow().join("\n");
+    for line in written.models.lines() {
+        assert_eq!(
+            emitted.lines().filter(|seen| *seen == line).count(),
+            1,
+            "model line must print once, not again when the sync starts: {emitted}"
+        );
+    }
+    assert_eq!(emitted.matches("I embed with ").count(), 1, "{emitted}");
+    assert!(
+        emitted.contains(basamento_core::embed::MODEL_ID),
+        "{emitted}"
+    );
+    assert!(emitted.contains("this machine"), "{emitted}");
+    assert!(emitted.contains("464.7 MB"), "{emitted}");
+    assert!(emitted.contains("[embed] model"), "{emitted}");
+    assert!(emitted.contains("My second pass is off"), "{emitted}");
+    assert!(!emitted.contains("dimensions"), "{emitted}");
+    assert!(!emitted.contains("tokens"), "{emitted}");
 }
 
 #[test]

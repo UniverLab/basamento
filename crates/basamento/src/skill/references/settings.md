@@ -34,7 +34,7 @@ Costs use four words: **re-read** (the files are parsed again), **re-embed** (pa
 | Key | Default | Re-read | Re-embed | Download | Query time |
 |---|---|---|---|---|---|
 | `embed.provider` | `"onnx"` | no | every passage, on a change of model | none for `onnx` | none |
-| `embed.model` | `"intfloat/multilingual-e5-small"` | no | every passage | the catalogue model, once: `multilingual-e5-base` is about 1.13 GB | none |
+| `embed.model` | `"intfloat/multilingual-e5-small"` | no | every passage | the catalogue model, once: `multilingual-e5-base` is about 1.0 GB | none |
 | `embed.provider = "openai"` or `"ollama"` | none | no | every passage | none, but the text is sent away | network time per query |
 | `embed.price_per_million_tokens` | none | no | none | none | none |
 
@@ -59,7 +59,7 @@ A store change needs a server, a URL in an environment variable, and an answer f
 | `retrieve.mode` | `"hybrid"` | no | none | none | none |
 | `retrieve.alpha` | `0.5` | no | none | none | none; weight of meaning in hybrid search, from 0 to 1 |
 | `retrieve.top_k` | `5` | no | none | none | more passages to print |
-| `retrieve.rerank` | `"none"` | no | none | the cross-encoder, about 471 MB, once | the second pass reads each candidate |
+| `retrieve.rerank` | `"none"` | no | none | the cross-encoder, about 465.3 MB, once | the second pass reads each candidate |
 | `retrieve.rerank_candidates` | `50` | no | none | none | more candidates read, from 5 to 200 |
 
 Changing `retrieve` parses and embeds nothing, so it is the cheapest axis to measure. `retrieve.alpha` only affects hybrid search; words and meaning ignore it. `query --no-rerank` leaves the second pass out for one search. The second pass adds seconds to every question.

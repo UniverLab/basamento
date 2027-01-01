@@ -2,6 +2,7 @@
 //! quietly with exit 0; any other failure to write standard output is reported on standard
 //! error. Standard error never fails: a message that cannot be written is dropped.
 
+use std::cell::Cell;
 use std::fmt::Display;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -93,7 +94,56 @@ pub fn wrap_words(text: &str, width: usize) -> String {
         .join("\n")
 }
 
+/// Runs `run` with the wizard output context switched on: prose printed during a sync or a
+/// first question started from a wizard wraps to the terminal width, and `run_sync` skips
+/// the model lines the wizard already printed once. Outside the wizard everything prints
+/// exactly as before.
+pub fn with_wizard_wrap<R>(run: impl FnOnce() -> R) -> R {
+    struct Reset(bool);
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            WIZARD_WRAP.with(|flag| flag.set(self.0));
+        }
+    }
+    let previous = WIZARD_WRAP.with(|flag| {
+        let previous = flag.get();
+        flag.set(true);
+        previous
+    });
+    let _reset = Reset(previous);
+    run()
+}
+
+/// Whether prose currently prints inside the wizard output context (see [`with_wizard_wrap`]).
+#[must_use]
+pub fn wizard_wrap() -> bool {
+    WIZARD_WRAP.with(|flag| flag.get())
+}
+
+thread_local! {
+    static WIZARD_WRAP: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Wraps `text` to the terminal width when inside the wizard output context, leaving it
+/// untouched otherwise so commands outside a wizard stay byte-identical.
+#[must_use]
+pub fn wrap_for_wizard(text: &str) -> String {
+    if wizard_wrap() {
+        wrap_words(text, terminal_width())
+    } else {
+        text.to_owned()
+    }
+}
+
 fn wrap_line(line: &str, width: usize) -> String {
+    // Preformatted lines keep their alignment: table rows and headers carry two spaces in a
+    // row past their indentation, and a winner row starts with `*`. Wrapping them would
+    // split columns mid-word. Leading indentation alone is not preformatted: indented
+    // prose still wraps.
+    let trimmed = line.trim_start();
+    if trimmed.contains("  ") || trimmed.starts_with('*') {
+        return line.to_owned();
+    }
     let indent_len = line.len() - line.trim_start_matches(' ').len();
     let indent = line.get(..indent_len).unwrap_or("");
     let body = line.get(indent_len..).unwrap_or("");
@@ -228,6 +278,42 @@ mod tests {
             let original: Vec<&str> = long.split_whitespace().collect();
             assert_eq!(rejoined, original, "width {width} split a word");
         }
+    }
+
+    #[test]
+    fn wrap_words_leaves_preformatted_table_lines_untouched() {
+        let header = "    settings             R@5      MRR   nDCG@5  tied   p50 ms   p95 ms passages index bytes";
+        let row = "    chunk.strategy=fixed   0.900    0.800    0.850   yes      12.0      15.0       20        2048";
+        let winner = "*   chunk.strategy=fixed   0.900    0.800    0.850   yes      12.0      15.0       20        2048";
+        for width in [80, 100] {
+            for line in [header, row, winner] {
+                assert_eq!(wrap_words(line, width), line, "width {width}");
+            }
+        }
+        // Prose around the table still wraps between words.
+        let prose = "Compare these choices on your own documents and questions before deciding.";
+        let wrapped = wrap_words(prose, 20);
+        assert!(wrapped.lines().count() > 1, "{wrapped}");
+        assert!(
+            wrapped.lines().all(|line| line.chars().count() <= 20),
+            "{wrapped}"
+        );
+    }
+
+    #[test]
+    fn wrap_for_wizard_only_wraps_inside_the_wizard_context() {
+        let long = "word ".repeat(30);
+        assert_eq!(wrap_for_wizard(&long), long);
+        with_wizard_wrap(|| {
+            assert!(wizard_wrap());
+            let width = terminal_width();
+            let wrapped = wrap_for_wizard(&long);
+            assert!(
+                wrapped.lines().all(|line| line.chars().count() <= width),
+                "{wrapped}"
+            );
+        });
+        assert!(!wizard_wrap());
     }
 
     #[test]

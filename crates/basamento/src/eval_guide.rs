@@ -48,6 +48,11 @@ pub trait GuidePrompts {
     fn confirm(&mut self, prompt: &str, default: bool) -> Result<Option<bool>>;
     /// Shows `text` on the terminal.
     fn emit(&mut self, text: &str) -> Result<()>;
+    /// Shows preformatted `text` on the terminal exactly as given, without wrapping, for
+    /// the comparison table whose columns wrapping would split.
+    fn emit_pre(&mut self, text: &str) -> Result<()> {
+        self.emit(text)
+    }
 }
 
 /// Side effects performed by the guide, separated so tests drive it without models or TTYs.
@@ -125,6 +130,10 @@ impl GuidePrompts for InquireGuidePrompts {
 
     fn emit(&mut self, text: &str) -> Result<()> {
         out_line(output::wrap_words(text, output::terminal_width()))
+    }
+
+    fn emit_pre(&mut self, text: &str) -> Result<()> {
+        output::out(text)
     }
 }
 
@@ -257,7 +266,7 @@ pub fn run_guide(
         }
     })?;
     shown?;
-    prompts.emit(&table::render(&outcome))?;
+    prompts.emit_pre(&table::render_for_width(&outcome, output::terminal_width()))?;
     prompts.emit(&guide::summarize(&outcome, &current))?;
     if !offer_save_winner(ctx.root, &outcome, prompts, effects)? {
         return Ok(());
@@ -691,6 +700,38 @@ mod tests {
                 .any(|l| l.contains("saved to basamento.toml")),
             "{:?}",
             prompts.emitted
+        );
+    }
+
+    #[test]
+    fn narrow_terminal_reflows_the_table_with_settings_above_figures() {
+        use basamento::output::terminal_width;
+        let dir = tempfile::TempDir::new().expect("temp dir");
+        // Pick chunk.strategy [0, 2]; confirm run=true, save_winner=false, keep_matrix=false
+        let mut prompts = ScriptedPrompts::new(
+            vec![Some(vec![0]), Some(vec![0, 2])],
+            vec![Some(true), Some(false), Some(false)],
+        );
+        let effects = FakeEffects::new(30, 30, 30);
+        run_guide(&ctx(dir.path(), true), &mut prompts, &effects).expect("runs");
+        let width = terminal_width();
+        let table = prompts
+            .emitted
+            .iter()
+            .find(|line| line.contains("nDCG@5"))
+            .expect("table emitted");
+        for line in table.lines() {
+            assert!(
+                line.chars().count() <= width,
+                "width {width} exceeded by ({}): {line}",
+                line.chars().count()
+            );
+        }
+        assert!(
+            table
+                .lines()
+                .any(|line| line.contains("chunk.strategy=fixed") && !line.contains("0.9")),
+            "settings must sit on their own line:\n{table}"
         );
     }
 

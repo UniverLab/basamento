@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 use basamento_core::status::size_text;
 use basamento_core::Progress;
 
-use crate::output::err_flush;
+use crate::output::{err_flush, terminal_width, wizard_wrap, wrap_words};
 
 /// Minimum interval between updating download lines on a terminal.
 const TTY_DOWNLOAD_INTERVAL: Duration = Duration::from_secs(1);
@@ -51,14 +51,21 @@ impl ProgressPrinter {
                 self.last_dl_bucket = None;
                 self.last_dl_at = None;
                 let prefix = self.close_dl_line();
-                Some(format!(
-                    "{prefix}Downloading {name} from {url} ({:.0} MB), once per user.\n",
-                    *bytes as f64 / 1e6
-                ))
+                let size = size_text(*bytes);
+                if wizard_wrap() {
+                    // The URL stays unbroken on its own line; the words around it wrap.
+                    let head = wrap_words(&format!("Downloading {name} from"), terminal_width());
+                    let tail = wrap_words(&format!("({size}), once per user."), terminal_width());
+                    Some(format!("{prefix}{head}\n{url}\n{tail}\n"))
+                } else {
+                    Some(format!(
+                        "{prefix}Downloading {name} from {url} ({size}), once per user.\n"
+                    ))
+                }
             }
-            Progress::DownloadProgress { name, done, total } => {
-                self.format_download_progress(name, *done, *total, now)
-            }
+            Progress::DownloadProgress { name, done, total } => self
+                .format_download_progress(name, *done, *total, now)
+                .map(|line| wrap_printer_line(&line)),
             Progress::Embed {
                 done,
                 total,
@@ -71,13 +78,13 @@ impl ProgressPrinter {
                 self.last_step = Some(step);
                 let prefix = self.close_dl_line();
                 let left = eta_secs.map_or(String::new(), |secs| format!(", about {secs} s left"));
-                Some(format!(
+                Some(wrap_printer_line(&format!(
                     "{prefix}Embedded {done} of {total} passages{left}.\n"
-                ))
+                )))
             }
             Progress::Notice { text } => {
                 let prefix = self.close_dl_line();
-                Some(format!("{prefix}{text}\n"))
+                Some(wrap_printer_line(&format!("{prefix}{text}\n")))
             }
         }
     }
@@ -156,9 +163,174 @@ impl ProgressPrinter {
     }
 }
 
+/// Wraps a finished progress line to the terminal width inside the wizard context,
+/// keeping a leading carriage return (the terminal redraw) and the trailing line break.
+/// Outside the wizard the line is returned untouched.
+fn wrap_printer_line(line: &str) -> String {
+    if !wizard_wrap() {
+        return line.to_owned();
+    }
+    let (carriage, rest) = line
+        .strip_prefix('\r')
+        .map_or(("", line), |rest| ("\r", rest));
+    let (body, newline) = rest
+        .strip_suffix('\n')
+        .map_or((rest, ""), |body| (body, "\n"));
+    format!("{carriage}{}{newline}", wrap_words(body, terminal_width()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn download_announcement_uses_the_shared_size_figure() {
+        let bytes = 470_268_510 + 17_082_730;
+        let mut printer = ProgressPrinter::with_terminal(false);
+        let line = printer
+            .format_event(
+                &Progress::Download {
+                    name: "model.onnx",
+                    url: "https://example.invalid/model.onnx",
+                    bytes,
+                },
+                Instant::now(),
+            )
+            .expect("announcement emits");
+        assert!(
+            line.contains(&format!("({})", size_text(bytes))),
+            "announcement must carry the shared figure: {line}"
+        );
+        assert!(
+            !line.contains("487 MB"),
+            "decimal megabytes are gone: {line}"
+        );
+    }
+
+    #[test]
+    fn wizard_context_wraps_prose_and_isolates_the_url() {
+        crate::output::with_wizard_wrap(|| {
+            let bytes = 470_268_510 + 17_082_730;
+            let url: &'static str = Box::leak(
+                format!("https://example.invalid/models/{}", "m".repeat(100)).into_boxed_str(),
+            );
+            let mut printer = ProgressPrinter::with_terminal(false);
+            let line = printer
+                .format_event(
+                    &Progress::Download {
+                        name: "model.onnx",
+                        url,
+                        bytes,
+                    },
+                    Instant::now(),
+                )
+                .expect("announcement emits");
+            let lines: Vec<&str> = line.lines().collect();
+            assert_eq!(lines[1], url, "the URL stays unbroken on its own line");
+            let width = crate::output::terminal_width();
+            for other in [&lines[0], &lines[2]] {
+                assert!(
+                    other.chars().count() <= width,
+                    "prose wraps to the terminal: {other}"
+                );
+            }
+            let long = format!("{} {url}", "word ".repeat(30).trim_end());
+            let mut notice_printer = ProgressPrinter::with_terminal(false);
+            let notice = notice_printer
+                .format_event(&Progress::Notice { text: long }, Instant::now())
+                .expect("notice emits");
+            for wrapped in notice.lines() {
+                assert!(
+                    wrapped.chars().count() <= width || wrapped == url,
+                    "every wrapped line fits or is the URL: {wrapped}"
+                );
+            }
+        });
+    }
+
+    #[test]
+    fn wizard_context_wraps_embed_and_download_progress_lines() {
+        crate::output::with_wizard_wrap(|| {
+            let width = crate::output::terminal_width();
+            let t0 = Instant::now();
+            let mut embed_printer = ProgressPrinter::with_terminal(false);
+            let embed = embed_printer
+                .format_event(
+                    &Progress::Embed {
+                        done: 7,
+                        total: 40,
+                        eta_secs: Some(12),
+                    },
+                    t0,
+                )
+                .expect("embed emits");
+            assert!(embed.ends_with('\n'), "{embed:?}");
+            assert!(embed.contains("Embedded 7 of 40 passages"), "{embed}");
+            for line in embed.lines() {
+                assert!(
+                    line.chars().count() <= width,
+                    "embed line exceeds {width}: {line}"
+                );
+            }
+            let mut progress_printer = ProgressPrinter::with_terminal(false);
+            let progress = progress_printer
+                .format_event(
+                    &Progress::DownloadProgress {
+                        name: "model.onnx",
+                        done: 500,
+                        total: 1000,
+                    },
+                    t0,
+                )
+                .expect("progress emits");
+            assert!(progress.ends_with('\n'), "{progress:?}");
+            assert!(progress.contains("(50%)"), "{progress}");
+            for line in progress.lines() {
+                assert!(
+                    line.chars().count() <= width,
+                    "progress line exceeds {width}: {line}"
+                );
+            }
+            // A terminal redraw keeps its carriage return outside the wrapped words.
+            let mut tty_printer = ProgressPrinter::with_terminal(true);
+            let redraw = tty_printer
+                .format_event(
+                    &Progress::DownloadProgress {
+                        name: "model.onnx",
+                        done: 100,
+                        total: 1000,
+                    },
+                    t0,
+                )
+                .expect("redraw emits");
+            assert!(redraw.starts_with('\r'), "{redraw:?}");
+            assert!(redraw.contains("10%"), "{redraw:?}");
+        });
+    }
+
+    #[test]
+    fn download_progress_totals_use_the_shared_size_figure() {
+        let total = 470_268_510 + 17_082_730;
+        let mut printer = ProgressPrinter::with_terminal(false);
+        let t0 = Instant::now();
+        let mut last = String::new();
+        for pct in 0..=100u64 {
+            if let Some(line) = printer.format_event(
+                &Progress::DownloadProgress {
+                    name: "model.onnx",
+                    done: pct * total / 100,
+                    total,
+                },
+                t0,
+            ) {
+                last = line;
+            }
+        }
+        assert!(
+            last.contains("464.7 MB / 464.7 MB"),
+            "total must carry the shared figure: {last}"
+        );
+    }
 
     #[test]
     fn download_and_embedding_progress_are_printed_without_panics() {

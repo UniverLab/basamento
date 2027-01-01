@@ -179,6 +179,32 @@ pub fn render(model: &ModelInfo, rerank: &RerankInfo) -> String {
     format!("{}\n{}\n", embed_line(model), rerank_line(rerank))
 }
 
+/// The same two lines without the model's catalogue details: no licence, dimensions, token
+/// limits or description. The `init` wizard prints this once after the confirm instead of
+/// the full [`render`], so the sync it offers does not repeat it.
+#[must_use]
+pub fn render_short(model: &ModelInfo, rerank: &RerankInfo) -> String {
+    format!("{}\n{}\n", embed_line_short(model), rerank_line(rerank))
+}
+
+/// One first-person line naming the embedding model, where it runs, how big its download
+/// is, and the key that changes it: the short form for the wizard, without dimensions.
+fn embed_line_short(model: &ModelInfo) -> String {
+    let mut line = format!(
+        "I embed with {} ({}) on {}",
+        model.name, model.reason, model.where_
+    );
+    if let (Some(bytes), Some(on_disk)) = (model.bytes, model.downloaded) {
+        line.push_str(&format!(
+            ": about {}, {}",
+            size_text(bytes),
+            disk_text(on_disk)
+        ));
+    }
+    line.push_str(". Change the model with [embed] model in basamento.toml.");
+    line
+}
+
 /// One first-person line naming the embedding model, its facts, and the key that changes it.
 fn embed_line(model: &ModelInfo) -> String {
     let mut line = format!(
@@ -335,6 +361,27 @@ mod tests {
         for key in ["name", "where", "bytes", "downloaded"] {
             assert!(document["rerank"].get(key).is_none(), "{key}: {document}");
         }
+    }
+
+    #[test]
+    fn the_short_lines_name_model_place_size_and_key_only() {
+        let (_root, _home, facts) = described_with("");
+        let entry = catalogue::find(MODEL_ID).expect("the default is catalogued");
+        let total = entry.model.bytes + entry.tokenizer.bytes;
+        let short = render_short(&facts.model, &facts.rerank);
+        assert!(short.contains("I embed with"), "{short}");
+        assert!(short.contains(MODEL_ID), "{short}");
+        assert!(short.contains("this machine"), "{short}");
+        assert!(short.contains(&size_text(total)), "{short}");
+        assert!(short.contains("[embed] model"), "{short}");
+        assert!(short.contains("My second pass is off"), "{short}");
+        assert!(!short.contains("dimensions"), "{short}");
+        assert!(!short.contains("tokens"), "{short}");
+        assert!(
+            !short.contains("licence") && !short.contains("MIT"),
+            "{short}"
+        );
+        assert_eq!(short.lines().count(), 2, "{short}");
     }
 
     #[test]
