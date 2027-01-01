@@ -788,12 +788,8 @@ fn needs_download(config: &Config, home: &Path) -> bool {
             }
         }
     }
-    if config.retrieve.rerank != rerank::NONE
+    config.retrieve.rerank != rerank::NONE
         && (!dir.join(rerank::MODEL.file).is_file() || !dir.join(rerank::TOKENIZER.file).is_file())
-    {
-        return true;
-    }
-    false
 }
 
 /// Whether answering with `answers` sends text to another machine: the OpenAI API, or an
