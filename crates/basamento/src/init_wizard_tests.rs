@@ -408,6 +408,25 @@ fn decline_prints_commands() {
 }
 
 #[test]
+fn declining_the_sync_ends_without_offering_a_question() {
+    let dir = TempDir::new().expect("temp dir");
+    let picks: Vec<Option<usize>> = recommended_picks().into_iter().map(Some).collect();
+    // A yes and a question are waiting: neither may be consumed.
+    let mut prompts = scripted(
+        picks,
+        vec![Some(true), Some(false), Some(true)],
+        vec![Some("anything".to_owned())],
+    );
+    let effects = fake_effects();
+    run_test_wizard(&dir, &mut prompts, &effects).expect("wizard");
+    assert_eq!(effects.syncs.get(), 0);
+    assert!(effects.questions.borrow().is_empty());
+    let emitted = effects.emitted.borrow();
+    let last = emitted.last().expect("last line");
+    assert!(last.contains("basamento sync"), "{last}");
+}
+
+#[test]
 fn wizard_cancel_writes_nothing() {
     // Cancel on the first question.
     let dir = TempDir::new().expect("temp dir");

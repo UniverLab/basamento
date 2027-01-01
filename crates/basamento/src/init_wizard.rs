@@ -685,19 +685,21 @@ fn written_text(written: &WizardWritten) -> String {
     )
 }
 
-/// Offers to sync now; declining prints the command to do it later.
+/// Offers to sync now and says whether it did; declining prints the commands to do it later.
 fn offer_sync(
     prompts: &mut dyn WizardPrompts,
     effects: &dyn WizardEffects,
     written: &WizardWritten,
-) -> Result<()> {
-    match prompts.confirm("Sync now and index the files?")? {
-        Some(true) => effects.sync_now(written),
-        _ => effects.emit(&format!(
-            "Later: run `basamento sync` in {} to index the files.",
-            written.root.display()
-        )),
+) -> Result<bool> {
+    if prompts.confirm("Sync now and index the files?")? == Some(true) {
+        effects.sync_now(written)?;
+        return Ok(true);
     }
+    effects.emit(&format!(
+        "Later: run `basamento sync` in {} to index the files, then ask with `basamento query \"...\"`.",
+        written.root.display()
+    ))?;
+    Ok(false)
 }
 
 /// Offers to ask a first question; declining prints the commands to do it later.
@@ -742,8 +744,10 @@ pub fn run_wizard(
         return Ok(WizardOutcome::Cancelled);
     };
     effects.emit(&written_text(&written))?;
-    offer_sync(prompts, effects, &written)?;
-    offer_question(prompts, effects, &written)?;
+    // Without an index a first question has nothing to search.
+    if offer_sync(prompts, effects, &written)? {
+        offer_question(prompts, effects, &written)?;
+    }
     Ok(WizardOutcome::Written(Box::new(written)))
 }
 
