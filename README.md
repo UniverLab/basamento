@@ -65,7 +65,7 @@ A recipe is one set of pieces. You list the values to try under `[eval.matrix]` 
    basamento init
    ```
 
-   On a terminal this runs the setup wizard: it asks 6 short recipe questions one per screen with the step counter in each prompt (`1/6 ...`), where `Speed` or `Quality` decides the second pass and each option fits in 80 columns. It then shows a summary in words (what is read, which model runs where, what is downloaded, whether the second pass is on, whether text leaves the machine, and measured costs for what was chosen), prints the `eval --matrix` comparison hint once, and asks to confirm. Esc or Ctrl-C leaves the folder untouched. After writing, it offers to sync now and to ask a first question. Scripts and existing folders are unchanged: pipe the output, pass `--name`, or pass `--yes` to write the default settings at once (`basamento init --yes`). To change the recipe of an existing collection later with the same wizard, run `basamento recipe` (accepting every preselection leaves `basamento.toml` unchanged).
+   On a terminal this runs the setup wizard: it asks 6 short recipe questions one per screen with the step counter in each prompt (`1/6 ...`), where `Speed` or `Quality` decides the second pass and each option fits in 80 columns. It then shows a summary in words (what is read, which model runs where, what is downloaded, whether the second pass is on, whether text leaves the machine, and measured costs for what was chosen), prints the `eval --matrix` comparison hint once, and asks to confirm. Esc or Ctrl-C leaves the folder untouched. After writing, it says which model the collection uses and why in two short lines, once, and offers to sync now (the sync does not repeat those lines) and then to ask a first question. Scripts and existing folders are unchanged: pipe the output, pass `--name`, or pass `--yes` to write the default settings at once (`basamento init --yes`). To change the recipe of an existing collection later with the same wizard, run `basamento recipe` (accepting every preselection leaves `basamento.toml` unchanged).
 
    You should see the name of the collection (the folder's name, unless you pass `--name`) and the next step, `basamento sync`. Two things are written: `basamento.toml`, the settings with their defaults, and a `.basamento/` folder for the index. Two more lines say which model the collection uses and why: the embedding model and the second pass, each with where it runs and whether it is the default or set in `basamento.toml`.
 
@@ -75,7 +75,7 @@ A recipe is one set of pieces. You list the values to try under `[eval.matrix]` 
    basamento sync
    ```
 
-   The first sync says which model the collection uses and why (the embedding model and the second pass, as `init` does), then downloads the embedding model (about 470 MB) before any file is read. It prints what it fetches, from where and how big it is, shows advancing download progress (an updating line on a terminal, or a line at most every ten per cent without one), then shows progress on stderr while it reads the Markdown (plain text with simple markup such as headings), text and PDF files. It ends with one line: how many files changed, how many passages were embedded, the size of the index and which files were skipped, and why.
+   The first sync says which model the collection uses and why (the embedding model and the second pass, as `init` does), then downloads the model and its tokenizer (`intfloat/multilingual-e5-small`, about 464.7 MB) before any file is read. It prints what it fetches, from where and how big it is, shows advancing download progress (an updating line on a terminal, or a line at most every ten per cent without one), then shows progress on stderr while it reads the Markdown (plain text with simple markup such as headings), text and PDF files. It ends with one line: how many files changed, how many passages were embedded, the size of the index and which files were skipped, and why.
 
 4. **Write your questions.** Run `basamento eval --add-questions`: it asks for a question, shows up to 8 passages that might answer it, and lets you pick the ones that do (their numbers like `1,3`), name a file instead, say `none` to keep the question without an expected source, or `skip` to leave it out. An empty question ends. Each accepted question is appended to `eval/qa.jsonl` at once, and after each one it shows the count and how many are missing to reach 30. Write each question in your own words, not copied from the passage. The file holds one question per line, each naming the source that holds its answer: a file and a heading, or a page for a PDF. For example:
 
@@ -131,9 +131,9 @@ The full reference is in [docs/reference](docs/reference): [commands](docs/refer
 
 By default, nothing leaves your machine except the downloads Basamento makes:
 
-- the embedding model, about 470 MB, and its tokenizer (the file that splits text into the pieces the model reads), about 17 MB, from Hugging Face, on the first `sync`;
-- on Linux, the ONNX Runtime library (the engine that runs the model on your processor), about 8 MB, which the same first `sync` fetches;
-- the second-pass model for `rerank` (an optional step that reads the best results again to reorder them), about 471 MB, only if you turn `rerank` on.
+- the embedding model with its tokenizer (`intfloat/multilingual-e5-small`, about 464.7 MB; the tokenizer is the file that splits text into the pieces the model reads), from Hugging Face, on the first `sync`;
+- on Linux, the ONNX Runtime library (the engine that runs the model on your processor), about 7.7 MB, which the same first `sync` fetches;
+- the second-pass model for `rerank` (an optional step that reads the best results again to reorder them), about 465.3 MB, only if you turn `rerank` on.
 
 Each download is checked against a pinned SHA-256 value (a fingerprint of the exact file, fixed in advance), and a file that fails the check is deleted. After that, no network is needed.
 
