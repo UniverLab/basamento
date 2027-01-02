@@ -37,6 +37,19 @@ pub fn run_command(
     before: &mut dyn FnMut(&Plan),
     approve: &mut dyn FnMut(&Prompt) -> Answer,
 ) -> Result<Outcome> {
+    let base = config::load_env(request.root, request.env)?;
+    run_with_matrix(request, &base.eval.matrix, progress, before, approve)
+}
+
+/// Runs the given `matrix` over `request`. `before` is told the plan first, so the caller can
+/// say what will run; `progress` gets the loads and the syncs of each combination.
+pub fn run_with_matrix(
+    request: &Request<'_>,
+    matrix: &BTreeMap<String, Vec<toml::Value>>,
+    progress: &mut dyn FnMut(Progress),
+    before: &mut dyn FnMut(&Plan),
+    approve: &mut dyn FnMut(&Prompt) -> Answer,
+) -> Result<Outcome> {
     let Request {
         root,
         env,
@@ -45,8 +58,7 @@ pub fn run_command(
         k,
         max_combinations,
     } = *request;
-    let base = config::load_env(root, env)?;
-    let plan = plan(root, env, source, qa, &base.eval.matrix, max_combinations)?;
+    let plan = plan(root, env, source, qa, matrix, max_combinations)?;
     before(&plan);
     let shared = RefCell::new(progress);
     let mut relay = |event: Progress| (*shared.borrow_mut())(event);

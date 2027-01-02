@@ -20,7 +20,9 @@ For a PDF passage, `start_line` and `end_line` are `null` and `page_start` and `
 
 ## Status
 
-`--json` prints the same content as one document, with `"version": 1`: `verdict` (`ready`, `out_of_date` or `broken`), `files`, `passages`, `pending`, `model` (`name` and `downloaded`), `index_bytes`, `models_bytes`, `last_sync` (seconds since 1970, or `null`), `skipped`, `empty_files` and `unreadable` (the number of files whose YAML block could not be read), and `problems`, each with its `verdict`, `message` and `fix`. A Postgres or Qdrant collection has no local index file, so `index_bytes` is `null`; `last_sync` is `null` when the store recorded no sync yet.
+`--json` prints the same content as one document, with `"version": 1`: `verdict` (`ready`, `out_of_date` or `broken`), `files`, `passages`, `pending`, `model` (`name` and `downloaded`), `model_info` (`embed` and `rerank`, below), `index_bytes`, `models_bytes`, `last_sync` (seconds since 1970, or `null`), `skipped`, `empty_files` and `unreadable` (the number of files whose YAML block could not be read), and `problems`, each with its `verdict`, `message` and `fix`. A Postgres or Qdrant collection has no local index file, so `index_bytes` is `null`; `last_sync` is `null` when the store recorded no sync yet.
+
+`model_info` holds the same facts as the two model lines of the text: `embed` with `name`, `where` (this machine, or the remote address), `bytes` (the download size, left out for a remote model), `downloaded` (left out for a remote model), `reason` (`default`, or set in the file), `licence`, `dimensions`, `max_tokens` and `description` (each `null` when unknown), and `rerank` with `off` (`true` when the second pass is off), `name`, `where`, `bytes`, `downloaded` (each left out when it does not apply) and `reason`. The MCP `collections` and `sync` answers carry the same `model_info` object.
 
 ## Eval
 

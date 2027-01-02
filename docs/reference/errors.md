@@ -16,7 +16,7 @@ When the reader of standard output closes the pipe early, as `basamento query â€
 
 | Code | What it means | What to do |
 |---|---|---|
-| `no_collection` | The folder is not a collection, and the command did not name one with `--in` or `--all` | Run `basamento init` in the folder, or name a registered collection with `--in` or `--all`. `basamento collections` lists them |
+| `no_collection` | The folder is not a collection, and the command did not name one with `--in` or `--all` | Run `basamento setup` in the folder, or name a registered collection with `--in` or `--all`. `basamento collections` lists them |
 | `unknown_collection` | A name given to `--in` is not registered | Use one of the names the message lists, or check the spelling with `basamento collections` |
 | `name_taken` | Another folder already has the name | Choose another with `--name`, for example `papers-2`. Nothing was written in the folder |
 | `bad_name` | The name is not 1 to 64 lowercase letters, digits, `-` or `_`, starting with a letter or digit | Choose a name in that form |

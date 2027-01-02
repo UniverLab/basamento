@@ -4,6 +4,7 @@
 
 pub mod cli;
 pub mod grid;
+pub mod guide;
 pub mod record;
 pub mod same;
 pub mod stats;

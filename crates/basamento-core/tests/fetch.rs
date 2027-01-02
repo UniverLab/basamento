@@ -192,11 +192,18 @@ fn missing_file_is_downloaded_announced_and_verified() {
     assert_eq!(*fetcher.calls.borrow(), 1);
     assert_eq!(
         seen,
-        vec![Progress::Download {
-            name: "test.bin",
-            url: "http://127.0.0.1/test.bin",
-            bytes: BODY.len() as u64,
-        }]
+        vec![
+            Progress::Download {
+                name: "test.bin",
+                url: "http://127.0.0.1/test.bin",
+                bytes: BODY.len() as u64,
+            },
+            Progress::DownloadProgress {
+                name: "test.bin",
+                done: BODY.len() as u64,
+                total: BODY.len() as u64,
+            },
+        ]
     );
     let leftovers = fs::read_dir(&store).expect("store listed").count();
     assert_eq!(leftovers, 1, "the temporary download is gone");
@@ -298,6 +305,85 @@ fn default_model_needs_onnx_runtime_first() {
         Ok(_) => panic!("nothing can load without the files"),
     }
     assert!(!seen.is_empty());
+}
+
+/// Reports chunked download progress while writing `chunks` to `dest`.
+struct ChunkedFetcher {
+    chunks: Vec<Vec<u8>>,
+    reported_total: Option<u64>,
+}
+
+impl Fetcher for ChunkedFetcher {
+    fn download(&self, _url: &str, dest: &Path) -> Result<(), String> {
+        let data: Vec<u8> = self.chunks.iter().flatten().copied().collect();
+        fs::write(dest, data).map_err(|e| e.to_string())
+    }
+
+    fn download_with_progress(
+        &self,
+        _url: &str,
+        dest: &Path,
+        on_progress: &mut dyn FnMut(u64, Option<u64>),
+    ) -> Result<(), String> {
+        let mut file = fs::File::create(dest).map_err(|e| e.to_string())?;
+        let mut done = 0_u64;
+        for chunk in &self.chunks {
+            file.write_all(chunk).map_err(|e| e.to_string())?;
+            done += chunk.len() as u64;
+            on_progress(done, self.reported_total);
+        }
+        Ok(())
+    }
+}
+
+#[test]
+fn chunked_fake_fetcher_emits_monotonic_download_progress_ending_at_total() {
+    let dir = TempDir::new().expect("temp dir");
+    let full = vec![b'x'; 100];
+    let (asset, _) = asset_for(&full, dir.path());
+    let store = dir.path().join("store");
+    let fetcher = ChunkedFetcher {
+        chunks: (0..10).map(|_| vec![b'x'; 10]).collect(),
+        reported_total: Some(100),
+    };
+    let mut seen = Vec::new();
+    let path = ensure_file(&store, &asset, &fetcher, &mut |p| seen.push(p)).expect("downloaded");
+    assert_eq!(fs::read(&path).expect("installed"), full);
+    assert!(matches!(seen.first(), Some(Progress::Download { .. })));
+    let progress: Vec<(u64, u64)> = seen
+        .iter()
+        .filter_map(|p| match p {
+            Progress::DownloadProgress { name, done, total } => {
+                assert_eq!(*name, "test.bin");
+                Some((*done, *total))
+            }
+            _ => None,
+        })
+        .collect();
+    assert!(
+        progress.len() >= 2,
+        "expected multiple updates: {progress:?}"
+    );
+    assert_eq!(progress.last(), Some(&(100, 100)));
+    for pair in progress.windows(2) {
+        assert!(pair[0].0 < pair[1].0, "must advance: {progress:?}");
+    }
+}
+
+#[test]
+fn http_fetcher_reports_progress_from_content_length() {
+    let dir = TempDir::new().expect("temp dir");
+    let url = serve_once("200 OK", BODY);
+    let dest = dir.path().join("out.bin");
+    let mut updates = Vec::new();
+    HttpFetcher
+        .download_with_progress(&url, &dest, &mut |done, total| updates.push((done, total)))
+        .expect("download works");
+    assert_eq!(fs::read(&dest).expect("written"), BODY);
+    assert_eq!(
+        updates.last(),
+        Some(&(BODY.len() as u64, Some(BODY.len() as u64)))
+    );
 }
 
 /// The `[embed]` settings of an ONNX model called `model`, with nothing else set.

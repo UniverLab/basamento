@@ -4,6 +4,7 @@
 //! [`read`] module checks the file, [`env`] picks an environment and [`render`] prints the
 //! resolved settings.
 
+pub mod edit;
 pub mod env;
 pub mod local;
 pub mod read;

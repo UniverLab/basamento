@@ -80,3 +80,13 @@ Each combination is built in a temporary index under `.basamento/matrix/`. The c
 To keep the winner, add `--write`: it saves the winner's settings into `basamento.toml`, keeping the comments. Use it only when the user agrees. With fewer than 30 questions `--write` refuses: it prints the table, leaves `basamento.toml` unchanged and exits 1; add `--force` to write anyway. `--json` prints every row, with `json_version`, `k`, `questions`, `weak`, `written`, `invalid` and `combinations`.
 
 Then confirm the choice on the holdout: `basamento eval --set eval/holdout.jsonl`.
+
+## Guided comparison
+
+On a terminal, `basamento eval --guide` lets the user pick what to compare without writing `[eval.matrix]` by hand:
+
+- It counts the questions first (with none it starts the add-questions assistant; with fewer than 30 it warns that the comparison will be weak and offers to add more).
+- It asks which axes and values to compare (how files are cut, search mode, second pass, embedding model) with short plain descriptions and download sizes where applicable (no technical jargon or measuring machine in option lists), echoes only the chosen names, wraps text between words to the terminal width, shows the combination count, and keeps the limit of 64.
+- It runs the same measurement as `eval --matrix`, prints the same table (each row's settings above its figures when the table is wider than the terminal), and adds a plain summary naming the winner, explaining `tied`, listing what changes against the current recipe, and noting the measured second-pass time and machine once when the winner uses the second pass.
+- Under 30 questions it refuses to save the winner and does not offer `--force`. Afterwards it offers to keep `[eval.matrix]` in `basamento.toml` (default no) and prints the `eval --matrix` comparison hint once at the end.
+- Without a terminal it stops and names `eval --matrix`; agents should use `[eval.matrix]` and `basamento eval --matrix`.

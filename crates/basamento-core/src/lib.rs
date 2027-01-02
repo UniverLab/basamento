@@ -30,6 +30,7 @@ pub mod contract;
 pub mod embed;
 pub mod error;
 pub mod eval;
+pub mod eval_add;
 pub mod filter;
 pub mod freshness;
 pub mod frontmatter;
@@ -41,6 +42,7 @@ pub mod isolate;
 pub mod lock;
 pub mod matrix;
 pub mod migrate;
+pub mod model_info;
 pub mod multi;
 pub mod parse;
 pub mod pdf;
@@ -52,6 +54,7 @@ pub mod preview;
 pub mod prompt;
 pub mod qdrant;
 pub mod query;
+pub mod recipe;
 pub mod registry;
 pub mod remote;
 pub mod rerank;
@@ -85,6 +88,15 @@ pub enum Progress {
         url: &'static str,
         /// Size in bytes.
         bytes: u64,
+    },
+    /// Bytes downloaded so far for an asset, out of the total size in bytes.
+    DownloadProgress {
+        /// Upstream file name, matching [`Progress::Download`].
+        name: &'static str,
+        /// Bytes written so far.
+        done: u64,
+        /// Total expected bytes.
+        total: u64,
     },
     /// Passages embedded so far, out of the total, with an estimate of the time left.
     Embed {

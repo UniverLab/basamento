@@ -388,7 +388,7 @@ ael.Component("evaluation") {
 }
 
 impl.Bind(ref.component("evaluation")) {
-    owns = [impl.glob("crates/basamento-core/src/eval.rs"), impl.glob("crates/basamento-core/src/matrix/**")]
+    owns = [impl.glob("crates/basamento-core/src/eval.rs"), impl.glob("crates/basamento-core/src/eval_add.rs"), impl.glob("crates/basamento-core/src/matrix/**")]
 }
 
 ael.Component("compare-command") {
@@ -410,6 +410,36 @@ ael.Component("compare-command") {
 
 impl.Bind(ref.component("compare-command")) {
     owns = [impl.glob("crates/basamento/src/compare_cmd.rs")]
+}
+
+ael.Component("recipe") {
+    parent = ref.component("basamento")
+    title = "Setup recipe"
+    statement = "Describes the wizard questions, option costs and measured figures, writes answers into basamento.toml and .ragignore, and tells what the next sync must redo. Never prompts, prints or touches a store."
+    forbids = [
+        ael.Forbid(ref.component("cli")) {
+            reason = "The library holds all behaviour and never depends on the command line."
+        }
+        ael.Forbid(ref.component("store")) {
+            reason = "Describing and writing recipe choices never touches the SQLite index."
+        }
+        ael.Forbid(ref.component("pgstore")) {
+            reason = "Describing and writing recipe choices never touches the Postgres store."
+        }
+        ael.Forbid(ref.component("qdrant")) {
+            reason = "Describing and writing recipe choices never touches the Qdrant store."
+        }
+        ael.Forbid(ref.component("parser")) {
+            reason = "Describing and writing recipe choices never parses files."
+        }
+        ael.Forbid(ref.component("commands")) {
+            reason = "Describing and writing recipe choices never runs external commands."
+        }
+    ]
+}
+
+impl.Bind(ref.component("recipe")) {
+    owns = [impl.glob("crates/basamento-core/src/recipe.rs"), impl.glob("crates/basamento-core/src/recipe/**")]
 }
 
 ael.Component("output") {

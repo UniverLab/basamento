@@ -48,6 +48,8 @@ pub struct Entry {
     pub dimensions: usize,
     /// Longest input the model accepts, in tokens.
     pub max_tokens: usize,
+    /// One line saying what the model is, shown where the model is named.
+    pub description: &'static str,
     /// How token vectors become one vector.
     pub pooling: Pooling,
     /// Text put before each query; empty for none.
@@ -67,6 +69,7 @@ pub const CATALOGUE: &[Entry] = &[
         licence: "MIT",
         dimensions: 384,
         max_tokens: 512,
+        description: "Small multilingual model; the default.",
         pooling: Pooling::Mean,
         query_prefix: "query: ",
         passage_prefix: "passage: ",
@@ -78,6 +81,7 @@ pub const CATALOGUE: &[Entry] = &[
         licence: "MIT",
         dimensions: 768,
         max_tokens: 512,
+        description: "Larger multilingual model.",
         pooling: Pooling::Mean,
         query_prefix: "query: ",
         passage_prefix: "passage: ",
@@ -101,6 +105,7 @@ pub const CATALOGUE: &[Entry] = &[
         licence: "Apache-2.0",
         dimensions: 384,
         max_tokens: 128,
+        description: "Compact multilingual model.",
         pooling: Pooling::Mean,
         query_prefix: "",
         passage_prefix: "",
@@ -206,6 +211,14 @@ mod tests {
         assert_eq!((minilm.max_tokens, minilm.licence), (128, "Apache-2.0"));
         assert!(minilm.query_prefix.is_empty() && minilm.passage_prefix.is_empty());
         assert!(find("someone/other-model").is_none());
+    }
+
+    #[test]
+    fn every_entry_describes_itself_in_one_line() {
+        for entry in CATALOGUE {
+            assert!(!entry.description.is_empty(), "{}", entry.id);
+            assert!(!entry.description.contains('\n'), "{}", entry.id);
+        }
     }
 
     #[test]

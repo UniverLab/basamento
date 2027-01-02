@@ -155,6 +155,42 @@ fn parse_line(source: &str, number: usize, line: &str) -> Result<Question> {
     Ok(question)
 }
 
+/// Reads the questions at `path`. A file that does not exist yet means no questions so far.
+pub fn load_questions(path: &Path) -> Result<Vec<Question>> {
+    match std::fs::read_to_string(path) {
+        Ok(text) => parse_qa(&path.display().to_string(), &text),
+        Err(source) if source.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
+        Err(source) => Err(Error::Io {
+            path: path.to_owned(),
+            source,
+        }),
+    }
+}
+
+/// Whether the store holds anything to ask about: at least one passage.
+pub fn is_indexed(store: &dyn Store) -> Result<bool> {
+    Ok(store.counts()?.passages > 0)
+}
+
+/// One search result for a person: its number, its file with its heading or page, and its
+/// first two lines of text.
+#[must_use]
+pub fn format_hit(number: usize, hit: &Hit) -> String {
+    let passage = &hit.entry.passage;
+    let place = if !passage.heading_path.is_empty() {
+        passage.heading_path.clone()
+    } else if let (Some(first), Some(last)) = (passage.page_start, passage.page_end) {
+        format!("page {first}-{last}")
+    } else {
+        format!("lines {}-{}", passage.start_line, passage.end_line)
+    };
+    let mut out = format!("{number}. {}, {place}", hit.entry.file);
+    for line in passage.text.lines().take(2) {
+        out.push_str(&format!("\n   {line}"));
+    }
+    out
+}
+
 /// Whether a passage is what a source asks for: the same file, a section that contains the
 /// heading (when one is named), and a page range that covers the page (when one is named).
 #[must_use]

@@ -157,7 +157,7 @@ impl Error {
 /// Names of the registered collections, for a message: `a, b, c`, or a note when there are none.
 fn list_names(known: &[String]) -> String {
     if known.is_empty() {
-        "No collection is registered yet. Run `basamento init` in a folder first.".to_owned()
+        "No collection is registered yet. Run `basamento setup` in a folder first.".to_owned()
     } else {
         format!("Registered collections: {}.", known.join(", "))
     }
@@ -194,7 +194,7 @@ impl fmt::Display for Error {
             ),
             Self::NoCollectionHere { start, known } => write!(
                 f,
-                "{} is not in any collection. Run `basamento init` in it first, or name a collection with `--in` or `--all`. {}",
+                "{} is not in any collection. Run `basamento setup` in it first, or name a collection with `--in` or `--all`. {}",
                 start.display(),
                 list_names(known)
             ),
@@ -212,7 +212,7 @@ impl fmt::Display for Error {
             ),
             Self::NoCollection { start } => write!(
                 f,
-                "No basamento.toml was found in {} or in any parent folder. Run `basamento init` in the folder you want to search first.",
+                "No basamento.toml was found in {} or in any parent folder. Run `basamento setup` in the folder you want to search first.",
                 start.display()
             ),
             Self::EmptyQuery => write!(
@@ -226,7 +226,7 @@ impl fmt::Display for Error {
             ),
             Self::Config { path, message } => write!(
                 f,
-                "The settings in {} are not valid: {message}. Fix that line, or delete the file and run `basamento init` again.",
+                "The settings in {} are not valid: {message}. Fix that line, or delete the file and run `basamento setup` again.",
                 path.display()
             ),
             Self::Db(message) => write!(

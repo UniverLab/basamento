@@ -6,7 +6,7 @@
 
 Basamento is a declarative RAG engine. RAG (retrieval-augmented generation) is a search that finds the passages a question needs and hands them to a model to answer from. "Declarative" means that the whole pipeline is described in one file, `basamento.toml`: the PDF reader, the chunking (how the text is cut into passages), the embedding model (the program that turns text into vectors, so that passages with similar meaning can be matched), the store where the index lives, the retrieval (how a question is matched to passages) and an optional second pass that reorders the results. You swap any of these pieces by editing that file. You then measure each recipe, that is, each combination of pieces, with your own questions, and take the winner wherever you need it, from the terminal or from an AI agent.
 
-**Beta.** The current version is 0.1.0-beta.1. Commands and settings can still change before 0.1.0.
+**Beta.** The current version is 0.1.0-beta.2. Commands and settings can still change before 0.1.0.
 
 ## Why I am building it
 
@@ -56,16 +56,18 @@ A recipe is one set of pieces. You list the values to try under `[eval.matrix]` 
    irm https://github.com/UniverLab/basamento/releases/latest/download/install.ps1 | iex
    ```
 
-   With Rust: `cargo install basamento --version 0.1.0-beta.1`. You should see the version when you run `basamento --version`.
+   With Rust: `cargo install basamento --version 0.1.0-beta.2`. You should see the version when you run `basamento --version`.
 
 2. **Start a collection.** Go to a folder of your files and run:
 
    ```sh
    cd my-notes
-   basamento init
+   basamento setup
    ```
 
-   You should see the name of the collection (the folder's name, unless you pass `--name`) and the next step, `basamento sync`. Two things are written: `basamento.toml`, the settings with their defaults, and a `.basamento/` folder for the index.
+   On a terminal this runs the setup wizard: it asks 6 short recipe questions one per screen with the step counter in each prompt (`1/6 ...`), where `Speed` or `Quality` decides the second pass, each option fits in 80 columns, and prompts and options wrap between words down to 45 columns. It then shows a summary in words (what is read, which model runs where, what is downloaded, whether the second pass is on, whether text leaves the machine, and measured costs for what was chosen), prints the `eval --matrix` comparison hint once, and asks to confirm. Esc or Ctrl-C leaves the folder untouched. After writing, it says which model the collection uses and why in two short lines, once, and offers to sync now (the sync does not repeat those lines) and, only after syncing, to ask a first question. When the folder has no matching files yet (or only excluded ones), it finishes with one line naming the chosen file types and `basamento sync`, without offering to sync or ask a question. Scripts and existing folders are unchanged: pipe the output, pass `--name`, or pass `--yes` to write the default settings at once (`basamento setup --yes`). To change the recipe of an existing collection later with the same wizard, run `basamento recipe` (accepting every preselection leaves `basamento.toml` unchanged).
+
+   You should see the name of the collection (the folder's name, unless you pass `--name`) and the next step, `basamento sync`. Two things are written: `basamento.toml`, the settings with their defaults, and a `.basamento/` folder for the index. Two more lines say which model the collection uses and why: the embedding model and the second pass, each with where it runs and whether it is the default or set in `basamento.toml`.
 
 3. **Index the files.** Run:
 
@@ -73,15 +75,15 @@ A recipe is one set of pieces. You list the values to try under `[eval.matrix]` 
    basamento sync
    ```
 
-   The first sync downloads the embedding model (about 470 MB) before any file is read. It prints what it fetches, from where and how big it is, then shows progress on stderr while it reads the Markdown (plain text with simple markup such as headings), text and PDF files. It ends with one line: how many files changed, how many passages were embedded, the size of the index and which files were skipped, and why.
+   The first sync says which model the collection uses and why (the embedding model and the second pass, as `setup` does), then downloads the model and its tokenizer (`intfloat/multilingual-e5-small`, about 464.7 MB) before any file is read. It prints what it fetches, from where and how big it is, shows advancing download progress (an updating line on a terminal, or a line at most every ten per cent without one), then shows progress on stderr while it reads the Markdown (plain text with simple markup such as headings), text and PDF files. It ends with one line: how many files changed, how many passages were embedded, the size of the index and which files were skipped, and why.
 
-4. **Write your questions.** Put one question per line in `eval/qa.jsonl`, naming the source that holds its answer: a file and a heading, or a page for a PDF. For example:
+4. **Write your questions.** Run `basamento eval --add-questions`: it asks for a question, shows up to 8 passages that might answer it, and lets you pick the ones that do (their numbers like `1,3`), name a file instead, say `none` to keep the question without an expected source, or `skip` to leave it out. An empty question ends. Each accepted question is appended to `eval/qa.jsonl` at once, and after each one it shows the count and how many are missing to reach 30. Write each question in your own words, not copied from the passage. The file holds one question per line, each naming the source that holds its answer: a file and a heading, or a page for a PDF. For example:
 
    ```json
    {"query": "how often do I check the balance", "expected_sources": [{"path": "notes/scale.md", "heading": "Calibration"}]}
    ```
 
-5. **Compare the recipes.** Add the values to try to `basamento.toml`:
+5. **Compare the recipes.** On a terminal, run `basamento eval --guide` to pick what to compare with their costs, run the matrix, see a plain summary of the winner (or that all combinations are tied, with none better) and what `tied` means, and optionally save the winner and `[eval.matrix]` (with fewer than 30 questions it refuses to save the winner and does not offer `--force`). Or add the values to try to `basamento.toml` yourself:
 
    ```toml
    [eval.matrix]
@@ -129,9 +131,9 @@ The full reference is in [docs/reference](docs/reference): [commands](docs/refer
 
 By default, nothing leaves your machine except the downloads Basamento makes:
 
-- the embedding model, about 470 MB, and its tokenizer (the file that splits text into the pieces the model reads), about 17 MB, from Hugging Face, on the first `sync`;
-- on Linux, the ONNX Runtime library (the engine that runs the model on your processor), about 8 MB, which the same first `sync` fetches;
-- the second-pass model for `rerank` (an optional step that reads the best results again to reorder them), about 471 MB, only if you turn `rerank` on.
+- the embedding model with its tokenizer (`intfloat/multilingual-e5-small`, about 464.7 MB; the tokenizer is the file that splits text into the pieces the model reads), from Hugging Face, on the first `sync`;
+- on Linux, the ONNX Runtime library (the engine that runs the model on your processor), about 7.7 MB, which the same first `sync` fetches;
+- the second-pass model for `rerank` (an optional step that reads the best results again to reorder them), about 465.3 MB, only if you turn `rerank` on.
 
 Each download is checked against a pinned SHA-256 value (a fingerprint of the exact file, fixed in advance), and a file that fails the check is deleted. After that, no network is needed.
 

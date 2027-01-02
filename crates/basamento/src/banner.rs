@@ -22,6 +22,9 @@ pub const COMPACT: &str = r#"█                                            █
 ▀▀▀▀   ▀▀▀▀ ▀▀▀▀   ▀▀▀▀ ▀  ▀  ▀  ▀▀▀  ▀   ▀   ▀▀   ▀▀▀
 "#;
 
+/// The fallback banner for terminals narrower than the compact logo.
+pub const NAME: &str = "basamento\n";
+
 /// Widest line of `s`, in characters.
 fn widest(s: &str) -> usize {
     s.lines()
@@ -31,9 +34,12 @@ fn widest(s: &str) -> usize {
 }
 
 /// The banner font for a terminal `width` columns wide: the large one when its
-/// widest line fits, the compact one otherwise.
+/// widest line fits, the compact one when it fits, and the plain name below that.
+/// A width of 0 means the width could not be read, and picks as before.
 pub fn text(width: usize) -> &'static str {
-    if width >= widest(LARGE) {
+    if width != 0 && width < widest(COMPACT) {
+        NAME
+    } else if width >= widest(LARGE) {
         LARGE
     } else {
         COMPACT
@@ -88,6 +94,16 @@ mod tests {
     #[test]
     fn unknown_width_picks_compact() {
         assert_eq!(text(0), COMPACT);
+    }
+
+    #[test]
+    fn narrow_terminal_picks_the_plain_name() {
+        assert_eq!(text(45), "basamento\n");
+    }
+
+    #[test]
+    fn threshold_column_still_picks_compact() {
+        assert_eq!(text(widest(COMPACT)), COMPACT);
     }
 
     #[test]

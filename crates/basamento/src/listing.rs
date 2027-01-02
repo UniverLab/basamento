@@ -3,7 +3,7 @@
 
 use std::time::SystemTime;
 
-use basamento::output::{err_line, out_line};
+use basamento::output::{err_line, out_line, wrap_for_wizard};
 use basamento_core::chunk::Passage;
 use basamento_core::collections;
 use basamento_core::summary::plural;
@@ -13,7 +13,7 @@ use basamento_core::{CollectionHit, Freshness, Result};
 pub fn print_collections(rows: &[collections::Row], now: SystemTime) -> Result<()> {
     if rows.is_empty() {
         return out_line(
-            "No collection is registered yet. Run `basamento init` in a folder to start one.",
+            "No collection is registered yet. Run `basamento setup` in a folder to start one.",
         );
     }
     for row in rows {
@@ -58,19 +58,21 @@ fn synced_of(row: &collections::Row, now: SystemTime) -> String {
 /// `prefix` names the collection when several are searched.
 pub fn print_freshness(prefix: &str, fresh: &Freshness) {
     if fresh.synced > 0 {
-        err_line(format_args!(
+        err_line(wrap_for_wizard(&format!(
             "{prefix}Synced {} changed {} before answering.",
             fresh.synced,
             if fresh.synced == 1 { "file" } else { "files" }
-        ));
+        )));
     } else if fresh.busy {
-        err_line(format_args!("{prefix}Another sync is running in this collection, so the answer comes from the index as it is."));
+        err_line(wrap_for_wizard(&format!(
+            "{prefix}Another sync is running in this collection, so the answer comes from the index as it is."
+        )));
     } else if fresh.pending > 0 {
-        err_line(format_args!(
+        err_line(wrap_for_wizard(&format!(
             "{prefix}{} changed {} not in the index yet; the answer comes from the index as it is. Run `basamento sync` to update them.",
             fresh.pending,
             if fresh.pending == 1 { "file is" } else { "files are" }
-        ));
+        )));
     }
 }
 
@@ -87,26 +89,66 @@ pub fn location(passage: &Passage) -> String {
 pub fn print_hits(hits: &[CollectionHit], text: &str, empty: bool) -> Result<()> {
     if hits.is_empty() {
         if empty {
-            return out_line(format_args!("The collection is empty, so nothing matches {text:?}. Run `basamento sync` to index the Markdown, text and PDF files in the folder."));
+            return out_line(wrap_for_wizard(&format!(
+                "The collection is empty, so nothing matches {text:?}. Run `basamento sync` to index the Markdown, text and PDF files in the folder."
+            )));
         }
-        return out_line(format_args!("No passage contains {text:?}. Try other words, or run `basamento sync` if you changed the notes."));
+        return out_line(wrap_for_wizard(&format!(
+            "No passage contains {text:?}. Try other words, or run `basamento sync` if you changed the notes."
+        )));
     }
     for (n, item) in hits.iter().enumerate() {
         let entry = &item.hit.entry;
-        out_line(format_args!(
+        out_line(wrap_for_wizard(&format!(
             "{}. [{}] {}, {}",
             n + 1,
             item.collection,
             entry.file,
             location(&entry.passage)
-        ))?;
+        )))?;
         if !entry.passage.heading_path.is_empty() {
-            out_line(format_args!("   {}", entry.passage.heading_path))?;
+            out_line(wrap_for_wizard(&format!(
+                "   {}",
+                entry.passage.heading_path
+            )))?;
         }
         for line in entry.passage.text.lines() {
-            out_line(format_args!("   {line}"))?;
+            out_line(wrap_for_wizard(&format!("   {line}")))?;
         }
         out_line("")?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use basamento::output::{terminal_width, with_wizard_wrap, wrap_for_wizard};
+
+    #[test]
+    fn wizard_context_wraps_hit_prose_and_keeps_passage_indent() {
+        with_wizard_wrap(|| {
+            let width = terminal_width();
+            // The empty-collection message `print_hits` wraps: long prose.
+            let prose = "The collection is empty, so nothing matches \"what changed in the embedding model configuration last quarter?\". Run `basamento sync` to index the Markdown, text and PDF files in the folder.";
+            let wrapped = wrap_for_wizard(prose);
+            assert!(wrapped.lines().count() > 1, "{wrapped}");
+            for line in wrapped.lines() {
+                assert!(
+                    line.chars().count() <= width,
+                    "hit prose exceeds {width}: {line}"
+                );
+            }
+            // A passage text line keeps its indent on every wrapped line.
+            let passage = format!("   {}", "passage words ".repeat(20).trim_end());
+            let wrapped_passage = wrap_for_wizard(&passage);
+            assert!(wrapped_passage.lines().count() > 1, "{wrapped_passage}");
+            for line in wrapped_passage.lines() {
+                assert!(line.starts_with("   "), "{line}");
+                assert!(
+                    line.chars().count() <= width,
+                    "passage line exceeds {width}: {line}"
+                );
+            }
+        });
+    }
 }

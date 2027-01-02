@@ -63,6 +63,31 @@ fn init_writes_config_index_folder_and_ignore_file() {
     assert!(stdout(&output).contains("basamento sync"));
 }
 
+/// Without a terminal every `init` spelling writes the defaults at once: `--yes` changes
+/// nothing, and `--name` only changes the registration.
+#[test]
+fn nonterminal_yes_name_byte_identical() {
+    let plain = TempDir::new().expect("temp dir");
+    let yes = TempDir::new().expect("temp dir");
+    let plain_root = plain.path().join("notes");
+    let yes_root = yes.path().join("notes");
+    fs::create_dir_all(&plain_root).expect("folder");
+    fs::create_dir_all(&yes_root).expect("folder");
+    let plain_out = run(&plain_root, &["init"]);
+    let yes_out = run(&yes_root, &["init", "--yes"]);
+    assert!(plain_out.status.success());
+    assert!(yes_out.status.success());
+    let plain_text = stdout(&plain_out).replace(&plain_root.display().to_string(), "<dir>");
+    let yes_text = stdout(&yes_out).replace(&yes_root.display().to_string(), "<dir>");
+    assert_eq!(plain_text, yes_text);
+
+    let named = TempDir::new().expect("temp dir");
+    let named_out = run(named.path(), &["init", "--name", "papers"]);
+    assert!(named_out.status.success());
+    assert!(stdout(&named_out).contains("papers"));
+    assert!(named.path().join("basamento.toml").is_file());
+}
+
 #[test]
 fn init_in_a_folder_with_a_collection_changes_nothing() {
     let dir = TempDir::new().expect("temp dir");
@@ -77,6 +102,11 @@ fn init_in_a_folder_with_a_collection_changes_nothing() {
     assert_eq!(config, "[chunk]\noverlap_chars = 10\n");
     assert!(!dir.path().join(".basamento").exists());
     assert!(stdout(&output).contains("nothing was changed"));
+    assert!(
+        stdout(&output).contains("basamento recipe"),
+        "stdout: {}",
+        stdout(&output)
+    );
 }
 
 #[test]
@@ -96,7 +126,7 @@ fn query_without_a_collection_names_init() {
     let output = run(dir.path(), &["query", "anything"]);
     assert_eq!(output.status.code(), Some(1));
     assert!(
-        stderr(&output).contains("basamento init"),
+        stderr(&output).contains("basamento setup"),
         "stderr: {}",
         stderr(&output)
     );
@@ -130,7 +160,7 @@ fn sync_without_a_collection_names_init() {
     let dir = TempDir::new().expect("temp dir");
     let output = run(dir.path(), &["sync"]);
     assert_eq!(output.status.code(), Some(1));
-    assert!(stderr(&output).contains("basamento init"));
+    assert!(stderr(&output).contains("basamento setup"));
 }
 
 #[test]
@@ -173,7 +203,7 @@ fn query_json_error_is_json_on_stdout_with_code() {
     assert!(document["error"]["message"]
         .as_str()
         .expect("message")
-        .contains("basamento init"));
+        .contains("basamento setup"));
 }
 
 #[test]
@@ -608,6 +638,82 @@ fn by_document_words_lists_each_document_once() {
 }
 
 #[test]
+fn init_in_a_new_folder_names_the_default_model_and_why() {
+    let dir = TempDir::new().expect("temp dir");
+    let output = run(dir.path(), &["init"]);
+    assert!(output.status.success());
+    let text = stdout(&output);
+    assert!(
+        text.contains("I embed with intfloat/multilingual-e5-small (default)"),
+        "stdout: {text}"
+    );
+    assert!(text.contains("this machine"), "stdout: {text}");
+    assert!(
+        text.contains("My second pass is off (default)"),
+        "stdout: {text}"
+    );
+    assert!(text.contains("[embed]"), "stdout: {text}");
+    assert!(text.contains("[retrieve] rerank"), "stdout: {text}");
+}
+
+#[test]
+fn init_in_an_existing_folder_names_the_configured_model() {
+    let dir = TempDir::new().expect("temp dir");
+    fs::write(
+        dir.path().join("basamento.toml"),
+        "[embed]\nmodel = \"intfloat/multilingual-e5-base\"\n",
+    )
+    .expect("config written");
+    let output = run(dir.path(), &["init"]);
+    assert!(output.status.success());
+    let text = stdout(&output);
+    assert!(text.contains("nothing was changed"), "stdout: {text}");
+    assert!(
+        text.contains("I embed with intfloat/multilingual-e5-base (set in basamento.toml)"),
+        "stdout: {text}"
+    );
+    assert!(
+        text.contains("My second pass is off (default)"),
+        "stdout: {text}"
+    );
+}
+
+#[test]
+fn sync_names_the_model_before_any_download() {
+    let dir = collection_with_note("Some words.\n");
+    fs::write(
+        dir.path().join("basamento.toml"),
+        "[embed]\nmodel = \"someone/other-model\"\n",
+    )
+    .expect("config rewritten");
+    let output = run(dir.path(), &["sync"]);
+    assert_eq!(output.status.code(), Some(1));
+    let errors = stderr(&output);
+    assert!(
+        errors.contains("I embed with someone/other-model (set in basamento.toml)"),
+        "stderr: {errors}"
+    );
+    let model_at = errors.find("I embed with").expect("model line");
+    let failure_at = errors
+        .find("someone/other-model is not supported")
+        .expect("failure");
+    assert!(model_at < failure_at, "stderr: {errors}");
+    assert!(stdout(&output).is_empty(), "stdout: {}", stdout(&output));
+}
+
+#[test]
+fn sync_dry_run_json_keeps_stdout_as_pure_json() {
+    let dir = collection_with_note("Some words.\n");
+    let output = run(dir.path(), &["sync", "--dry-run", "--json"]);
+    assert!(output.status.success(), "stderr: {}", stderr(&output));
+    let document: Value = serde_json::from_str(&stdout(&output)).expect("stdout is pure JSON");
+    assert_eq!(document["dry_run"], true);
+    let errors = stderr(&output);
+    assert!(errors.contains("I embed with"), "stderr: {errors}");
+    assert!(errors.contains("My second pass is off"), "stderr: {errors}");
+}
+
+#[test]
 fn force_without_write_is_refused_by_the_parser() {
     let dir = TempDir::new().expect("temp dir");
     // No collection is needed: the argument parser refuses before anything runs.
@@ -619,4 +725,108 @@ fn force_without_write_is_refused_by_the_parser() {
         "stderr: {}",
         stderr(&output)
     );
+}
+
+#[test]
+fn recipe_without_a_terminal_prints_current_recipe_and_writes_nothing() {
+    let dir = TempDir::new().expect("temp dir");
+    let original = "# keep comment\n[embed]\nmodel = \"intfloat/multilingual-e5-base\"\n\n[retrieve]\nmode = \"words\"\n";
+    fs::write(dir.path().join("basamento.toml"), original).expect("config");
+
+    let output = run(dir.path(), &["recipe"]);
+    assert!(output.status.success(), "stderr: {}", stderr(&output));
+    let text = stdout(&output);
+    assert!(text.contains("Reads"), "stdout: {text}");
+    assert!(
+        text.contains("intfloat/multilingual-e5-base"),
+        "stdout: {text}"
+    );
+    assert!(text.contains("matches words only"), "stdout: {text}");
+    assert!(
+        text.contains(basamento_core::recipe::EVAL_HINT),
+        "stdout: {text}"
+    );
+    assert_eq!(
+        fs::read_to_string(dir.path().join("basamento.toml")).expect("config"),
+        original
+    );
+
+    let other = TempDir::new().expect("temp dir");
+    let by_path = run(other.path(), &["recipe", &dir.path().display().to_string()]);
+    assert!(by_path.status.success(), "stderr: {}", stderr(&by_path));
+    assert_eq!(stdout(&by_path), text);
+}
+
+#[test]
+fn setup_is_listed_and_init_is_a_hidden_alias() {
+    let dir = TempDir::new().expect("temp dir");
+    let help = stdout(&run(dir.path(), &["--help"]));
+    assert!(help.contains("  setup"), "help missing setup: {help}");
+    assert!(!help.contains("init"), "help must hide init: {help}");
+
+    let setup_help = stdout(&run(dir.path(), &["setup", "--help"]));
+    assert!(
+        !setup_help.contains("init"),
+        "setup --help must hide init: {setup_help}"
+    );
+    assert!(setup_help.contains("--name"), "{setup_help}");
+    assert!(setup_help.contains("--yes"), "{setup_help}");
+
+    let via_setup = TempDir::new().expect("temp dir");
+    let via_init = TempDir::new().expect("temp dir");
+    let s_dir = via_setup.path().join("col");
+    let i_dir = via_init.path().join("col");
+    fs::create_dir_all(&s_dir).expect("setup dir");
+    fs::create_dir_all(&i_dir).expect("init dir");
+    let s_out = run(&s_dir, &["setup", "--name", "docs", "--yes"]);
+    let i_out = run(&i_dir, &["init", "--name", "docs", "--yes"]);
+    assert!(s_out.status.success(), "stderr: {}", stderr(&s_out));
+    assert!(i_out.status.success(), "stderr: {}", stderr(&i_out));
+    assert_eq!(
+        stdout(&s_out).replace(&s_dir.display().to_string(), "<dir>"),
+        stdout(&i_out).replace(&i_dir.display().to_string(), "<dir>")
+    );
+    assert_eq!(
+        fs::read_to_string(s_dir.join("basamento.toml")).expect("setup toml"),
+        fs::read_to_string(i_dir.join("basamento.toml")).expect("init toml")
+    );
+}
+
+#[test]
+fn no_basamento_init_remains_in_user_facing_text() {
+    let dir = TempDir::new().expect("temp dir");
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let sources = vec![
+        ("--help".to_owned(), stdout(&run(dir.path(), &["--help"]))),
+        (
+            "setup --help".to_owned(),
+            stdout(&run(dir.path(), &["setup", "--help"])),
+        ),
+        (
+            "skill --references".to_owned(),
+            stdout(&run(dir.path(), &["skill", "--references"])),
+        ),
+    ];
+    for (name, text) in sources {
+        assert!(
+            !text.contains("basamento init"),
+            "`basamento init` found in {name}"
+        );
+    }
+    let files = [
+        "README.md",
+        "docs/reference/commands.md",
+        "docs/reference/config.md",
+        "docs/reference/errors.md",
+        "docs/reference/json.md",
+        "crates/basamento-core/src/error.rs",
+        "crates/basamento/src/listing.rs",
+    ];
+    for rel in files {
+        let text = fs::read_to_string(root.join(rel)).expect(rel);
+        assert!(
+            !text.contains("basamento init"),
+            "`basamento init` found in {rel}"
+        );
+    }
 }

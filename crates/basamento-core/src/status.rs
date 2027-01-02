@@ -17,6 +17,7 @@ use crate::freshness::count_pending;
 use crate::index::index_file;
 use crate::init::state_dir;
 use crate::migrate::Layout;
+use crate::model_info::{self, ModelInfo, RerankInfo};
 use crate::parse::{PARSE_VERSION_PDF, PARSE_VERSION_TEXT};
 use crate::pipeline::{self, DEFAULT_MODEL};
 use crate::sync::{LAST_SYNC_KEY, PARSE_VERSION_PDF_KEY, PARSE_VERSION_TEXT_KEY};
@@ -97,6 +98,10 @@ pub struct Report {
     pub model: String,
     /// Whether both model files are present in the Basamento home.
     pub downloaded: bool,
+    /// Which embedding model the collection uses and why; `None` when the file cannot be read.
+    pub model_info: Option<ModelInfo>,
+    /// Which second pass the collection uses and why; `None` when the file cannot be read.
+    pub rerank_info: Option<RerankInfo>,
     /// Size of the index file, in bytes. `None` for a server store, which has no local file.
     pub index_bytes: Option<u64>,
     /// Size of the model files in the Basamento home, in bytes.
@@ -138,6 +143,15 @@ impl Report {
         lines.join("\n") + "\n"
     }
 
+    /// The model facts of [`Report::render`], as a JSON object with `embed` and `rerank`,
+    /// or null when `basamento.toml` could not be read.
+    fn model_info_json(&self) -> Value {
+        match (&self.model_info, &self.rerank_info) {
+            (Some(model), Some(rerank)) => model_info::json(model, rerank),
+            _ => Value::Null,
+        }
+    }
+
     /// The same content as [`Report::render`], as one JSON document.
     #[must_use]
     pub fn to_json(&self) -> String {
@@ -152,6 +166,7 @@ impl Report {
             "passages": self.passages,
             "pending": self.pending,
             "model": {"name": self.model, "downloaded": self.downloaded},
+            "model_info": self.model_info_json(),
             "index_bytes": self.index_bytes,
             "models_bytes": self.models_bytes,
             "last_sync": last_sync,
@@ -206,6 +221,9 @@ impl Report {
             format!("model: {model} ({downloaded})"),
             self.size_line(),
         ];
+        if let (Some(model), Some(rerank)) = (&self.model_info, &self.rerank_info) {
+            lines.extend(model_info::render(model, rerank).lines().map(str::to_owned));
+        }
         lines.extend(self.last_sync_line());
         lines.extend(
             self.store
@@ -279,6 +297,9 @@ pub fn status_in(root: &Path, env: Option<&str>, home: &Path) -> Report {
     match config::load_env(root, env) {
         Ok(config) => {
             report.model = config.embed.model.clone();
+            let described = model_info::describe(root, &config, home);
+            report.model_info = Some(described.model);
+            report.rerank_info = Some(described.rerank);
             check_model_supported(&config, &mut report);
             if config.store.is_shared() {
                 check_store(root, env, &config, &mut report);
@@ -555,7 +576,7 @@ fn plural<'a>(count: usize, one: &'a str, many: &'a str) -> &'a str {
 }
 
 /// A size with one decimal in the largest unit that keeps it at 1 or more, in binary steps.
-fn size_text(bytes: u64) -> String {
+pub fn size_text(bytes: u64) -> String {
     const UNITS: [&str; 4] = ["bytes", "KB", "MB", "GB"];
     let mut value = bytes;
     let mut rest = 0;

@@ -65,6 +65,20 @@ pub(super) fn fail(path: &Path, message: impl Into<String>) -> Error {
     }
 }
 
+/// Whether the raw text of `basamento.toml` sets `key` in `[section]`. Comments, other
+/// sections and subsections do not count. `load` erases this provenance, so the model lines
+/// ask here whether a value is the default or set in the file.
+#[must_use]
+pub fn field_set(text: &str, section: &str, key: &str) -> bool {
+    let Ok(table) = toml::from_str::<Table>(text) else {
+        return false;
+    };
+    table
+        .get(section)
+        .and_then(Value::as_table)
+        .is_some_and(|sub| sub.contains_key(key))
+}
+
 /// A TOML syntax error with the line that holds it, so the message names the line.
 fn syntax_message(text: &str, err: &toml::de::Error) -> String {
     match err.span() {
@@ -766,6 +780,29 @@ mod tests {
         .unwrap();
         assert_eq!(config.base.retrieve.rerank, "none");
         assert_eq!(config.base.retrieve.rerank_candidates, 200);
+    }
+
+    #[test]
+    fn a_set_key_is_told_from_a_default_one_by_the_raw_text() {
+        let text = "[embed]\nmodel = \"intfloat/multilingual-e5-base\"\n";
+        assert!(field_set(text, "embed", "model"));
+        assert!(!field_set(text, "embed", "provider"));
+        assert!(!field_set(text, "retrieve", "model"));
+        assert!(!field_set("", "embed", "model"));
+    }
+
+    #[test]
+    fn comments_other_sections_and_subsections_do_not_count_as_set() {
+        let text =
+            "# model = \"x\"\n[embed.local.mine]\nmodel = \"y\"\n[retrieve]\nrerank = \"none\"\n";
+        assert!(!field_set(text, "embed", "model"));
+        assert!(field_set(text, "retrieve", "rerank"));
+        let spaced = "[embed]\n  model   =   \"x\"  # a comment\n";
+        assert!(field_set(spaced, "embed", "model"));
+        assert!(field_set("embed.model = \"x\"\n", "embed", "model"));
+        assert!(field_set("embed = { model = \"x\" }\n", "embed", "model"));
+        let in_string = "[source]\nnote = \"\"\"\n[embed]\nmodel = \"x\"\n\"\"\"\n";
+        assert!(!field_set(in_string, "embed", "model"));
     }
 
     #[test]

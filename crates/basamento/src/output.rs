@@ -2,6 +2,7 @@
 //! quietly with exit 0; any other failure to write standard output is reported on standard
 //! error. Standard error never fails: a message that cannot be written is dropped.
 
+use std::cell::Cell;
 use std::fmt::Display;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -62,6 +63,120 @@ pub fn err(text: impl Display) {
 /// Writes `line` and a line break to standard error. Never fails.
 pub fn err_line(line: impl Display) {
     let _ = writeln!(io::stderr(), "{line}");
+}
+
+/// Writes `text` to standard error and flushes it. Never fails.
+pub fn err_flush(text: impl Display) {
+    let mut stderr = io::stderr().lock();
+    let _ = write!(stderr, "{text}");
+    let _ = stderr.flush();
+}
+
+/// The width of the terminal standard output is attached to, defaulting to 80 columns.
+#[must_use]
+pub fn terminal_width() -> usize {
+    terminal_size::terminal_size()
+        .map(|(w, _)| usize::from(w.0))
+        .filter(|&w| w > 0)
+        .unwrap_or(80)
+}
+
+/// Wraps `text` between words to `width` columns, preserving explicit line breaks and
+/// leading spaces. Words longer than `width` stay intact on their own line.
+#[must_use]
+pub fn wrap_words(text: &str, width: usize) -> String {
+    if width == 0 {
+        return text.to_owned();
+    }
+    text.split('\n')
+        .map(|line| wrap_line(line, width))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// Wraps one `inquire::Select` option to fit inside `width` columns, leaving room for the
+/// two-column cursor prefix (`> ` / `  `) and indenting continuation lines by two spaces.
+#[must_use]
+pub fn wrap_option(text: &str, width: usize) -> String {
+    wrap_words(text, width.saturating_sub(2)).replace('\n', "\n  ")
+}
+
+/// Runs `run` with the wizard output context switched on: prose printed during a sync or a
+/// first question started from a wizard wraps to the terminal width, and `run_sync` skips
+/// the model lines the wizard already printed once. Outside the wizard everything prints
+/// exactly as before.
+pub fn with_wizard_wrap<R>(run: impl FnOnce() -> R) -> R {
+    struct Reset(bool);
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            WIZARD_WRAP.with(|flag| flag.set(self.0));
+        }
+    }
+    let previous = WIZARD_WRAP.with(|flag| {
+        let previous = flag.get();
+        flag.set(true);
+        previous
+    });
+    let _reset = Reset(previous);
+    run()
+}
+
+/// Whether prose currently prints inside the wizard output context (see [`with_wizard_wrap`]).
+#[must_use]
+pub fn wizard_wrap() -> bool {
+    WIZARD_WRAP.with(|flag| flag.get())
+}
+
+thread_local! {
+    static WIZARD_WRAP: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Wraps `text` to the terminal width when inside the wizard output context, leaving it
+/// untouched otherwise so commands outside a wizard stay byte-identical.
+#[must_use]
+pub fn wrap_for_wizard(text: &str) -> String {
+    if wizard_wrap() {
+        wrap_words(text, terminal_width())
+    } else {
+        text.to_owned()
+    }
+}
+
+fn wrap_line(line: &str, width: usize) -> String {
+    // Preformatted lines keep their alignment: table rows and headers carry two spaces in a
+    // row past their indentation, and a winner row starts with `*`. Wrapping them would
+    // split columns mid-word. Leading indentation alone is not preformatted: indented
+    // prose still wraps.
+    let trimmed = line.trim_start();
+    if trimmed.contains("  ") || trimmed.starts_with('*') {
+        return line.to_owned();
+    }
+    let indent_len = line.len() - line.trim_start_matches(' ').len();
+    let indent = line.get(..indent_len).unwrap_or("");
+    let body = line.get(indent_len..).unwrap_or("");
+    if body.is_empty() {
+        return indent.to_owned();
+    }
+    let mut out = String::new();
+    let mut current_len = 0;
+    for word in body.split_whitespace() {
+        let word_len = word.chars().count();
+        if current_len == 0 {
+            out.push_str(indent);
+            out.push_str(word);
+            current_len = indent_len + word_len;
+        } else if current_len + 1 + word_len <= width {
+            out.push(' ');
+            out.push_str(word);
+            current_len += 1 + word_len;
+        } else {
+            out.push('\n');
+            out.push_str(indent);
+            out.push_str(word);
+            current_len = indent_len + word_len;
+        }
+    }
+    out
 }
 
 /// The error for a failed write to standard output.
@@ -151,5 +266,109 @@ mod tests {
             source: io::Error::from(io::ErrorKind::NotFound),
         };
         assert!(!is_stdout_error(&other));
+    }
+
+    #[test]
+    fn wrap_words_wraps_between_words_at_80_and_100_columns() {
+        let long = "Compare these choices on your own documents and questions with `basamento eval --matrix` before deciding which model works best for your collection.";
+        for width in [80, 100] {
+            let wrapped = wrap_words(long, width);
+            for line in wrapped.lines() {
+                assert!(
+                    line.chars().count() <= width,
+                    "width {width} exceeded by ({}): {line}",
+                    line.chars().count()
+                );
+            }
+            // No word was split: re-joining with spaces recovers the exact words.
+            let rejoined: Vec<&str> = wrapped.split_whitespace().collect();
+            let original: Vec<&str> = long.split_whitespace().collect();
+            assert_eq!(rejoined, original, "width {width} split a word");
+        }
+    }
+
+    #[test]
+    fn wrap_words_leaves_preformatted_table_lines_untouched() {
+        let header = "    settings             R@5      MRR   nDCG@5  tied   p50 ms   p95 ms passages index bytes";
+        let row = "    chunk.strategy=fixed   0.900    0.800    0.850   yes      12.0      15.0       20        2048";
+        let winner = "*   chunk.strategy=fixed   0.900    0.800    0.850   yes      12.0      15.0       20        2048";
+        for width in [80, 100] {
+            for line in [header, row, winner] {
+                assert_eq!(wrap_words(line, width), line, "width {width}");
+            }
+        }
+        // Prose around the table still wraps between words.
+        let prose = "Compare these choices on your own documents and questions before deciding.";
+        let wrapped = wrap_words(prose, 20);
+        assert!(wrapped.lines().count() > 1, "{wrapped}");
+        assert!(
+            wrapped.lines().all(|line| line.chars().count() <= 20),
+            "{wrapped}"
+        );
+    }
+
+    #[test]
+    fn wrap_for_wizard_only_wraps_inside_the_wizard_context() {
+        let long = "word ".repeat(30);
+        assert_eq!(wrap_for_wizard(&long), long);
+        with_wizard_wrap(|| {
+            assert!(wizard_wrap());
+            let width = terminal_width();
+            let wrapped = wrap_for_wizard(&long);
+            assert!(
+                wrapped.lines().all(|line| line.chars().count() <= width),
+                "{wrapped}"
+            );
+        });
+        assert!(!wizard_wrap());
+    }
+
+    #[test]
+    fn wrap_words_preserves_newlines_indentation_and_long_words() {
+        let text = "  first line here\n\nsupercalifragilisticexpialidocious end";
+        let wrapped = wrap_words(text, 12);
+        let lines: Vec<&str> = wrapped.lines().collect();
+        assert_eq!(
+            lines,
+            vec![
+                "  first line",
+                "  here",
+                "",
+                "supercalifragilisticexpialidocious",
+                "end"
+            ]
+        );
+        assert_eq!(wrap_words(text, 0), text);
+        assert!(terminal_width() > 0);
+    }
+
+    #[test]
+    fn wrap_option_fits_with_cursor_prefix_at_45_and_60_columns() {
+        let option = "Quality: adds seconds to every question; better order (465.3 MB).";
+        for width in [45, 60] {
+            let wrapped = wrap_option(option, width);
+            let lines: Vec<&str> = wrapped.lines().collect();
+            assert!(lines.len() > 1, "width {width}: {wrapped}");
+            for (index, line) in lines.iter().enumerate() {
+                if index == 0 {
+                    assert!(
+                        line.chars().count() + 2 <= width,
+                        "width {width} first line exceeded: {line}"
+                    );
+                } else {
+                    assert!(
+                        line.starts_with("  "),
+                        "width {width} continuation missing indent: {line}"
+                    );
+                    assert!(
+                        line.chars().count() <= width,
+                        "width {width} continuation exceeded: {line}"
+                    );
+                }
+            }
+            let rejoined: Vec<&str> = wrapped.split_whitespace().collect();
+            let original: Vec<&str> = option.split_whitespace().collect();
+            assert_eq!(rejoined, original, "width {width} split a word");
+        }
     }
 }

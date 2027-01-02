@@ -2,7 +2,7 @@
 
 Every key of `basamento.toml` with its default, and the settings that go with them. A secret is never written in the file: a key that holds one names the variable that holds it.
 
-`basamento init` writes every key with its default in a comment, so an empty `basamento.toml` works: a missing section or key takes its default. The keys, by section:
+`basamento setup` writes every key with its default in a comment, so an empty `basamento.toml` works: a missing section or key takes its default. The keys, by section:
 
 ## Keys and defaults
 
@@ -66,11 +66,13 @@ Every key of `basamento.toml` with its default, and the settings that go with th
 
 `model` names a model of the catalogue below, or an own model. The default is the first row, and it is downloaded on first use with its pinned SHA-256 checks, into the Basamento folder shared by every collection. Nothing is downloaded for an own model.
 
-| Model | Licence | Download | Dimensions | Token limit |
-|---|---|---|---|---|
-| intfloat/multilingual-e5-small (default) | MIT | about 487 MB | 384 | 512 |
-| intfloat/multilingual-e5-base | MIT | about 1.13 GB | 768 | 512 |
-| sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2 | Apache-2.0 | about 480 MB | 384 | 128 |
+| Model | Licence | Download | Dimensions | Token limit | Description |
+|---|---|---|---|---|---|
+| intfloat/multilingual-e5-small (default) | MIT | about 464.7 MB | 384 | 512 | Small multilingual model; the default. |
+| intfloat/multilingual-e5-base | MIT | about 1.0 GB | 768 | 512 | Larger multilingual model. |
+| sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2 | Apache-2.0 | about 457.1 MB | 384 | 128 | Compact multilingual model. |
+
+The medium model is larger and slower to index, but tends to find better matches; the small one is quicker to index. Compare these choices on your own documents and questions with `basamento eval --matrix`.
 
 An own model is declared as a table per model, and `model` names it:
 
@@ -107,7 +109,7 @@ A missing file stops with a message that names it. The model's identity is a has
 
 | Key | Default | Meaning |
 |---|---|---|
-| `matrix` | none | A table `[eval.matrix]`: one key per setting, written as `"section.key"`, with the values that `eval --matrix` compares; see [Eval](commands.md#eval). `init` writes a commented example with `chunk.strategy` and `retrieve.mode`; uncommenting it is valid |
+| `matrix` | none | A table `[eval.matrix]`: one key per setting, written as `"section.key"`, with the values that `eval --matrix` compares (and that `eval --guide` can write); see [Eval](commands.md#eval). `setup` writes a commented example with `chunk.strategy` and `retrieve.mode`; uncommenting it is valid |
 
 ## Other formats and scanned PDFs
 
@@ -293,7 +295,7 @@ Google Drive, S3, R2 and Azure Blob ran only against imitations or in memory, no
 
 ## Settings
 
-`basamento.toml` has one section per stage. A missing section or key takes its default, so an empty file works. `init` writes every key with its default in a comment.
+`basamento.toml` has one section per stage. A missing section or key takes its default, so an empty file works. `setup` writes every key with its default in a comment.
 
 ```toml
 [source]
@@ -357,9 +359,9 @@ The OpenAI embedding provider ran only against imitations on this machine, not a
 
 Passages go in batches of 64 texts. `watch` does not send to a remote service: it keeps only local collections up to date. A rate limit (429), a timeout (408), a server failure (5xx) or a dropped connection is retried after 1, 2, 4, 8 and 16 seconds, or the server's `Retry-After` when that is longer, up to 60 seconds; after five retries `sync` stops and the passages already embedded stay in the cache, so the next `sync` carries on. Other errors are not retried. An answer of another vector size than the index is refused before anything is written. Without `dimensions` the size is taken from the first answer and recorded in the index; changing the size makes the next `sync` embed every passage again. The `e5` prefixes are used only with the local model.
 
-`respect_gitignore` is `false` by default, so files that git ignores are indexed. Set it to `true` to leave them out as well. `alpha` at 0.5 is the even split of hybrid search; words get the rest. Words and meaning searches ignore it.
+`respect_gitignore` is `false` by default, so files that git ignores are indexed. Set it to `true` to leave them out as well. `alpha` at 0.5 is the even split of hybrid search; words get the rest. Words and meaning searches ignore it. When documents and questions are in different languages, also try `meaning` and compare it with `basamento eval --matrix`.
 
-`rerank = "cross-encoder/mmarco-mMiniLMv2-L12-H384-v1"` adds a second pass: a cross-encoder reads the question with each of the best `rerank_candidates` results and orders them by its score, with the previous place kept. It reads the passage each result matched: with `[chunk] parent = true` that is the small passage, not the whole parent, and a text longer than the model takes is cut at its end. The model is about 471 MB and runs on this machine; `sync` or `query` says its size and downloads it on first use (`sync` fetches it before it indexes), and the MCP server never downloads it: without the file it answers without the second pass and says so in `notice`. `query --no-rerank` leaves the second pass out for one search. Each result then shows `rerank_score` and `previous_rank` in the JSON. It is off by default.
+`rerank = "cross-encoder/mmarco-mMiniLMv2-L12-H384-v1"` adds a second pass: a cross-encoder reads the question with each of the best `rerank_candidates` results and orders them by its score, with the previous place kept. It reads the passage each result matched: with `[chunk] parent = true` that is the small passage, not the whole parent, and a text longer than the model takes is cut at its end. The model is about 465.3 MB and runs on this machine; `sync` or `query` says its size and downloads it on first use (`sync` fetches it before it indexes), and the MCP server never downloads it: without the file it answers without the second pass and says so in `notice`. `query --no-rerank` leaves the second pass out for one search. Each result then shows `rerank_score` and `previous_rank` in the JSON. It is off by default. The second pass adds seconds to every question: about 4 seconds per question (14 with one thread), measured on a 6-core 12-thread Ryzen 5 7500F.
 
 #### Should you turn rerank on?
 
@@ -382,6 +384,6 @@ An unknown key, a wrong type or a value that is not accepted stops the command b
 
 `basamento config` prints the settings the collection resolves to, as TOML text; `basamento config --json` prints the same settings as one JSON object. Reading the printed TOML back gives the same settings.
 
-An environment replaces the `[source]` or `[store]` section (or both) of the file when you pass `--env NAME` to `sync`, `query`, `status`, `eval`, `config`, `mcp` or `watch`. Write it as `[env.NAME.source]` or `[env.NAME.store]`, with `type` set, because the whole section is replaced and nothing is merged. Each environment keeps its own index in `.basamento/env/NAME/`, so syncing one never changes another. An unknown name stops `sync`, `query`, `eval`, `config` and `mcp` with an error that lists the names that exist; `status` reports it as `broken` with the same list. `local` is reserved, and `init` does not take `--env`.
+An environment replaces the `[source]` or `[store]` section (or both) of the file when you pass `--env NAME` to `sync`, `query`, `status`, `eval`, `config`, `mcp` or `watch`. Write it as `[env.NAME.source]` or `[env.NAME.store]`, with `type` set, because the whole section is replaced and nothing is merged. Each environment keeps its own index in `.basamento/env/NAME/`, so syncing one never changes another. An unknown name stops `sync`, `query`, `eval`, `config` and `mcp` with an error that lists the names that exist; `status` reports it as `broken` with the same list. `local` is reserved, and `setup` does not take `--env`.
 
 Queries and syncs work from any subfolder: they use the nearest parent folder that has a `basamento.toml`.

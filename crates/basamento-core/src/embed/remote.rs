@@ -387,6 +387,81 @@ impl Embedder for RemoteEmbedder {
     }
 }
 
+/// One model reported by an Ollama server's `/api/tags` endpoint.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct OllamaModel {
+    /// Model name (for example, `nomic-embed-text:latest`).
+    pub name: String,
+    /// Size of the model on the Ollama server, in bytes.
+    pub size: u64,
+}
+
+/// Lists the models served by an Ollama instance. Tests replace this to avoid the network.
+pub trait OllamaTags {
+    /// Returns the models available at `url`. Errors name `url`.
+    fn list(&self, url: &str) -> Result<Vec<OllamaModel>>;
+}
+
+/// Queries a live Ollama server over HTTP (`GET {url}/api/tags`).
+pub struct HttpOllamaTags {
+    timeout: Duration,
+}
+
+impl Default for HttpOllamaTags {
+    fn default() -> Self {
+        Self::new(Duration::from_secs(5))
+    }
+}
+
+impl HttpOllamaTags {
+    /// Creates a client whose tag lookup times out after `timeout`.
+    #[must_use]
+    pub fn new(timeout: Duration) -> Self {
+        Self { timeout }
+    }
+}
+
+impl OllamaTags for HttpOllamaTags {
+    fn list(&self, url: &str) -> Result<Vec<OllamaModel>> {
+        check_address(url).map_err(|reason| Error::Network {
+            message: format!("could not list Ollama models at {url}: {reason}"),
+        })?;
+        let client = JsonClient::new(self.timeout)?;
+        let endpoint = format!("{}/api/tags", url.trim_end_matches('/'));
+        let reply = client.get(&endpoint).map_err(|err| match err {
+            PostError::Dropped => Error::Network {
+                message: format!(
+                    "Ollama at {url} did not answer. Check that Ollama is running and reachable at {url}."
+                ),
+            },
+            PostError::Failed(reason) => Error::Network {
+                message: format!(
+                    "Ollama at {url} did not answer ({reason}). Check that Ollama is running and reachable at {url}."
+                ),
+            },
+        })?;
+        if !(200..300).contains(&reply.status) {
+            return Err(Error::Network {
+                message: format!(
+                    "Ollama at {url} answered HTTP {} when listing models",
+                    reply.status
+                ),
+            });
+        }
+        let body = reply.body.ok_or_else(|| Error::Network {
+            message: format!("Ollama at {url} returned an unreadable /api/tags response"),
+        })?;
+        #[derive(Deserialize)]
+        struct Answer {
+            models: Vec<OllamaModel>,
+        }
+        let answer: Answer = serde_json::from_str(&body).map_err(|err| Error::Network {
+            message: format!("Ollama at {url} sent an unexpected /api/tags response: {err}"),
+        })?;
+        Ok(answer.models)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
